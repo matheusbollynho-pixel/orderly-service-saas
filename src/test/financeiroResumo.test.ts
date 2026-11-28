@@ -87,3 +87,19 @@ describe('resumo financeiro: datas', () => {
     expect(periodoDoResumo('semanal', '2027-01-04')).toEqual({ ini: '2026-12-28', fim: '2027-01-03' }); // virada de ano
   });
 });
+
+describe('resumo financeiro: devolução de item do balcão', () => {
+  it('sai do que vendeu e, se abateu fiado, do a receber', () => {
+    const d = base();
+    d.resumo.devolucoes = { qtd: 2, valor: 130, abatido_fiado: 30 };
+    const m = montarResumoFinanceiro(d, 'Loja', 'diario')!;
+    expect(m).toContain('*Vendeu:* R$ 1.500,00'); // 1630 − 130
+    expect(m).toContain('• 2 devoluções de item: −R$ 130,00');
+    expect(m).toContain('• Ficou a receber (fiado/pendente): R$ 150,00'); // 100 + (80 − 30)
+  });
+  it('sem devolução: nada muda', () => {
+    const m = montarResumoFinanceiro(base(), 'Loja', 'diario')!;
+    expect(m).not.toContain('devolu');
+    expect(m).toContain('• Ficou a receber (fiado/pendente): R$ 180,00');
+  });
+});

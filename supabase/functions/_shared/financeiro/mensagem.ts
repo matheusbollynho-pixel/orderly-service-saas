@@ -11,6 +11,7 @@ export interface ResumoBase {
   }
   os: { qtd: Num; total: Num; desconto: Num; a_receber: Num }
   notas: { qtd: Num; total: Num; no_fiado: Num }
+  devolucoes?: { qtd: Num; valor: Num; abatido_fiado: Num }
   fiado_vencido: { qtd: Num; valor: Num }
 }
 export interface DadosFinanceiro {
@@ -43,8 +44,12 @@ const plural = (q: number, um: string, varios: string) => `${q} ${q === 1 ? um :
  *  Mesma conta do "Lançado à mão" do Resumo dos Relatórios. */
 export const lancadoAMao = (r: ResumoBase) => Math.max(Math.round((n(r.caixa.entradas) - n(r.caixa.entradas_os) - n(r.caixa.entradas_notas)
   - n(r.caixa.entradas_fiado) - n(r.caixa.entradas_estorno)) * 100) / 100, 0)
-/** Vendeu no período = OS entregues (menos desconto) + vendas do balcão + lançado à mão no caixa. */
-export const vendeu = (r: ResumoBase) => n(r.os.total) - n(r.os.desconto) + n(r.notas.total) + lancadoAMao(r)
+/** Devolução de item do balcão no período (sai do que vendeu, no dia em que foi devolvida). */
+export const devolvido = (r: ResumoBase) => n(r.devolucoes?.valor)
+/** Ficou a receber: OS pendentes + notas no fiado (menos o que a devolução abateu do fiado). */
+export const aReceber = (r: ResumoBase) => n(r.os.a_receber) + Math.max(n(r.notas.no_fiado) - n(r.devolucoes?.abatido_fiado), 0)
+/** Vendeu no período = OS entregues (menos desconto) + vendas do balcão + lançado à mão no caixa − devoluções. */
+export const vendeu = (r: ResumoBase) => n(r.os.total) - n(r.os.desconto) + n(r.notas.total) + lancadoAMao(r) - devolvido(r)
 
 /** "+12%", "−5%", "igual" ou null quando não dá para comparar (período anterior zerado). */
 export function variacao(atual: number, anterior: number): string | null {
@@ -98,8 +103,10 @@ export function montarResumoFinanceiro(d: DadosFinanceiro, loja: string, tipo: '
     if (qNotas) L.push(`• ${plural(qNotas, 'venda no balcão', 'vendas no balcão')}: ${brl(r.notas.total)}`)
     const aMao = lancadoAMao(r)
     if (aMao >= 0.01) L.push(`• Lançado à mão no caixa: ${brl(aMao)}`)
-    const aReceber = n(r.os.a_receber) + n(r.notas.no_fiado)
-    if (aReceber >= 0.01) L.push(`• Ficou a receber (fiado/pendente): ${brl(aReceber)}`)
+    const qDev = n(r.devolucoes?.qtd)
+    if (qDev) L.push(`• ${plural(qDev, 'devolução', 'devoluções')} de item: ${brl(-devolvido(r))}`)
+    const falta = aReceber(r)
+    if (falta >= 0.01) L.push(`• Ficou a receber (fiado/pendente): ${brl(falta)}`)
 
     L.push('', `*Entrou no caixa:* ${brl(entradas)}`)
     const formas = (d.por_forma ?? []).filter((f) => Math.abs(n(f.valor)) >= 0.01)

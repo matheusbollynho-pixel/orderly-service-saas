@@ -22,8 +22,9 @@ function variacao(atual: number, anterior?: number) {
   return `${p > 0 ? '+' : ''}${p}%`;
 }
 
-export const vendeu = (d: ResumoDados) => d.os.total - d.os.desconto + d.notas.total;
-export const ficouAReceber = (d: ResumoDados) => d.os.a_receber + d.notas.no_fiado;
+// Devolução de item do balcão sai do que vendeu (no dia da devolução); se abateu fiado, sai também do a receber
+export const vendeu = (d: ResumoDados) => d.os.total - d.os.desconto + d.notas.total - (d.devolucoes?.valor ?? 0);
+export const ficouAReceber = (d: ResumoDados) => d.os.a_receber + Math.max(d.notas.no_fiado - (d.devolucoes?.abatido_fiado ?? 0), 0);
 export const lancadoAMao = (d: ResumoDados) =>
   Math.max(Math.round((d.caixa.entradas - d.caixa.entradas_os - d.caixa.entradas_notas - d.caixa.entradas_fiado - d.caixa.entradas_estorno) * 100) / 100, 0);
 
@@ -83,6 +84,7 @@ export default function ResumoV2({ onOpenCaixa }: { onOpenCaixa?: (data: string,
           <Bloco titulo="Vendeu" valor={vendeu(d)} comparar={ant ? vendeu(ant) : undefined}>
             <Linha nome={`${d.os.qtd} OS entregue${d.os.qtd === 1 ? '' : 's'}`} valor={d.os.total - d.os.desconto} />
             {d.notas.qtd > 0 && <Linha nome={`${d.notas.qtd} nota${d.notas.qtd === 1 ? '' : 's'} do balcão`} valor={d.notas.total} />}
+            {d.devolucoes?.qtd > 0 && <Linha nome={`${d.devolucoes.qtd} devoluç${d.devolucoes.qtd === 1 ? 'ão' : 'ões'} de item`} valor={-d.devolucoes.valor} tom="text-red-500" />}
             <div className="my-1 border-t border-border/60" />
             <Linha nome="Ficou a receber" valor={ficouAReceber(d)} tom={ficouAReceber(d) > 0 ? 'text-amber-500' : undefined} />
             <Linha nome="Recebido dessas vendas" valor={vendeu(d) - ficouAReceber(d)} />

@@ -27,7 +27,7 @@ const qtdTexto = (t: string | null) => { const m = String(t ?? '').trim().match(
 // Dia no fuso da loja (−03:00), independente do fuso do aparelho
 const diaLocal = (ts: string) => new Date(new Date(ts).getTime() - 3 * 3600_000).toISOString().slice(0, 10);
 const chave = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toUpperCase().replace(/\s+/g, ' ').trim();
-const FORMA: Record<string, string> = { dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão', credito: 'Cartão de crédito', debito: 'Cartão de débito', fiado: 'Fiado', outro: 'Outro', transferencia: 'Transferência', boleto: 'Boleto', a_receber: 'Ficou a receber' };
+const FORMA: Record<string, string> = { dinheiro: 'Dinheiro', pix: 'Pix', cartao: 'Cartão', credito: 'Cartão de crédito', debito: 'Cartão de débito', cartao_credito: 'Cartão de crédito', cartao_debito: 'Cartão de débito', fiado: 'Fiado', outro: 'Outro', transferencia: 'Transferência', boleto: 'Boleto', a_receber: 'Ficou a receber' };
 
 interface OS {
   id: string; exit_date: string; mechanic_id: string | null; client_name: string;
@@ -53,7 +53,7 @@ function useVendas(p: Periodo) {
       const ate = `${iso(fimMais1)}T00:00:00${TZ}`;
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const db = supabase as any;
-      const [os, notas, canceladas] = await Promise.all([
+      const [os, notas, canceladas, devolucoes] = await Promise.all([
         buscarTodas<OS>((a, b) => db.from('service_orders')
           .select('id, exit_date, mechanic_id, client_name, materials(descricao, quantidade, valor, is_service), payments(amount, discount_amount, method)')
           .eq('store_id', storeId).eq('status', 'concluida_entregue').neq('equipment', '__QR_WALKIN_PLACEHOLDER__')
@@ -70,8 +70,13 @@ function useVendas(p: Periodo) {
           .eq('store_id', storeId).eq('status', 'cancelada')
           .gte('updated_at', de).lt('updated_at', ate)
           .order('updated_at', { ascending: false }).order('id').range(a, b)),
+        // Devolução de item do balcão: sai da venda no dia em que foi devolvida (igual ao Resumo)
+        buscarTodas<{ id: string; descricao: string | null; quantidade: number | null; valor: number | null; forma: string; created_at: string }>((a, b) => db.from('balcao_devolucoes')
+          .select('id, descricao, quantidade, valor, forma, created_at')
+          .eq('store_id', storeId).gte('created_at', de).lt('created_at', ate)
+          .order('id').range(a, b)),
       ]);
-      return { os, notas, canceladas };
+      return { os, notas, canceladas, devolucoes };
     },
   });
 }
@@ -145,7 +150,17 @@ export default function RelatorioVendas() {
       for (const it of n.balcao_items ?? []) somaItem(pecas, it.description, num(it.quantity), num(it.total_price));
     }
 
-    const vendeu = osTotal - osDesc + notasTotal;
+    // Devoluções do período: tiram da venda, da forma em que o dinheiro voltou (abater fiado = fiado) e da peça
+    let devolvido = 0;
+    for (const d of data.devolucoes ?? []) {
+      const v = num(d.valor);
+      devolvido += v;
+      dia(diaLocal(d.created_at)).balcao -= v;
+      add(porForma, d.forma === 'abater_fiado' ? 'fiado' : d.forma, -v);
+      somaItem(pecas, d.descricao ?? '', -num(d.quantidade), -v);
+    }
+
+    const vendeu = osTotal - osDesc + notasTotal - devolvido;
     const qtd = data.os.length + data.notas.length;
     // Todos os dias do período (dia sem venda aparece zerado)
     const dias: { dia: string; os: number; balcao: number }[] = [];
@@ -158,6 +173,7 @@ export default function RelatorioVendas() {
       vendeu, qtd, ticket: qtd ? vendeu / qtd : 0,
       osLiquido: osTotal - osDesc, osQtd: data.os.length, osDesc, servTotal, pecaOsTotal,
       notasTotal, notasQtd: data.notas.length, onlineTotal, onlineQtd,
+      devolvido, devolucoesQtd: (data.devolucoes ?? []).length,
       dias, maxDia: Math.max(...dias.map((d) => d.os + d.balcao), 0),
       formas: [...porForma.entries()].sort((a, b) => (a[0] === 'a_receber' ? 1 : b[0] === 'a_receber' ? -1 : b[1] - a[1])),
       mecanicos: ord(porMecanico), atendentes: ord(porAtendente),
@@ -203,7 +219,7 @@ export default function RelatorioVendas() {
       ) : (
         <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <Card t="Vendido" v={brl(r.vendeu)} sub={`${r.qtd} venda${r.qtd === 1 ? '' : 's'}`} />
+            <Card t="Vendido" v={brl(r.vendeu)} sub={`${r.qtd} venda${r.qtd === 1 ? '' : 's'}${r.devolucoesQtd > 0 ? ` · devoluções −${brl(r.devolvido)}` : ''}`} />
             <Card t="Ticket médio" v={brl(r.ticket)} sub="por OS ou nota" />
             <Card t="Oficina (OS entregues)" v={brl(r.osLiquido)} sub={`${r.osQtd} OS · serviços ${brl(r.servTotal)} · peças ${brl(r.pecaOsTotal)}${r.osDesc > 0 ? ` · desconto ${brl(r.osDesc)}` : ''}`} />
             <Card t="Balcão (notas)" v={brl(r.notasTotal)} sub={`${r.notasQtd} nota${r.notasQtd === 1 ? '' : 's'}${r.onlineQtd > 0 ? ` · na loja ${brl(r.notasTotal - r.onlineTotal)} · online ${brl(r.onlineTotal)} (${r.onlineQtd})` : ''}`} />

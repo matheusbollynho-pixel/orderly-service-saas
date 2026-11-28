@@ -16,6 +16,8 @@ export interface ResumoDados {
   };
   os: { qtd: number; total: number; desconto: number; recebido: number; a_receber: number };
   notas: { qtd: number; total: number; no_fiado: number };
+  // Devolução de item do balcão no período (sai do "Vendeu"; abatido_fiado sai do "a receber")
+  devolucoes: { qtd: number; valor: number; abatido_fiado: number };
   descontos: { os: number; notas: number };
   pra_pagar: { qtd: number; valor: number; ate: string; vencidas: number };
   fiado_vencido: { qtd: number; valor: number };
@@ -29,6 +31,7 @@ function normalizar(r: Record<string, Record<string, unknown>>): ResumoDados {
     caixa: n(r.caixa, ['entradas', 'saidas', 'retiradas', 'entradas_os', 'entradas_notas', 'entradas_fiado', 'entradas_estorno', 'estornos_qtd', 'estornos_valor']),
     os: n(r.os, ['qtd', 'total', 'desconto', 'recebido', 'a_receber']),
     notas: n(r.notas, ['qtd', 'total', 'no_fiado']),
+    devolucoes: n(r.devolucoes, ['qtd', 'valor', 'abatido_fiado']),
     descontos: n(r.descontos, ['os', 'notas']),
     pra_pagar: n(r.pra_pagar, ['qtd', 'valor', 'ate', 'vencidas']),
     fiado_vencido: n(r.fiado_vencido, ['qtd', 'valor']),

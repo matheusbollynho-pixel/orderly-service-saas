@@ -1,6 +1,6 @@
 // "Pergunte ao financeiro": prepara os números que a IA pode usar. Sem nada de Deno (testado no vitest).
 // A IA não calcula nada importante: tudo que ela cita já vem pronto daqui (vendeu, saldo, lucro, margem).
-import { lancadoAMao, vendeu, type DadosFinanceiro } from './mensagem.ts'
+import { aReceber, devolvido, lancadoAMao, vendeu, type DadosFinanceiro } from './mensagem.ts'
 
 type Num = number | string | null | undefined
 const n = (v: Num) => Number(v) || 0
@@ -45,7 +45,8 @@ export function periodoParaIA(nome: string, d: DadosFinanceiro) {
     os_entregues: { quantidade: n(r.os.qtd), valor: r2(n(r.os.total) - n(r.os.desconto)), descontos: r2(n(r.os.desconto)) },
     vendas_balcao: { quantidade: n(r.notas.qtd), valor: r2(n(r.notas.total)) },
     lancado_a_mao_no_caixa: lancadoAMao(r),
-    ficou_a_receber: r2(n(r.os.a_receber) + n(r.notas.no_fiado)),
+    devolucoes_de_itens: { quantidade: n(r.devolucoes?.qtd), valor_devolvido: r2(devolvido(r)) },
+    ficou_a_receber: r2(aReceber(r)),
     entrou_no_caixa: r2(entradas),
     entrou_por_forma: Object.fromEntries((d.por_forma ?? []).map((f) => [FORMAS[f.forma] ?? f.forma, r2(n(f.valor))])),
     saiu_despesas: r2(saidas),
