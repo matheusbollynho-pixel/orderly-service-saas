@@ -1,38 +1,40 @@
-// Pagamento da OS: o "valor" é o que o cliente PAGOU (entra no caixa); o desconto é à parte.
-// recebido + desconto = quanto da OS fica quitado. Hábito comum: digitar o total cheio E o desconto
-// (aí o desconto conta duas vezes). Esta conta avisa antes de salvar.
+// Pagamento da OS. A equipe digita o VALOR CHEIO (sem tirar o desconto) e o desconto à parte — é o
+// hábito da loja. O sistema grava como recebido "cheio − desconto" (é o que entra no caixa) e o desconto
+// separado. No banco, payments.amount continua sendo o que o cliente PAGOU (relatórios e caixa contam assim).
+// Antes (26–28/11) o campo era "Valor recebido" e quem digitava cheio fazia o caixa receber sem o desconto.
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 export interface ConferenciaPagamento {
-  /** entra no caixa */
+  /** entra no caixa = recebido gravado (cheio − desconto) */
   noCaixa: number;
-  /** quanto da OS esse pagamento quita (recebido + desconto) */
+  /** quanto da OS esse pagamento quita (o valor cheio digitado) */
   quita: number;
-  /** passou do que faltava? */
+  /** o valor cheio passou do que faltava? */
   passou: boolean;
-  /** se passou e parece "total cheio + desconto": o valor que o cliente pagou de verdade */
-  sugestao: number | null;
+  /** desconto maior ou igual ao valor: não sobra nada para entrar no caixa */
+  descontoDemais: boolean;
 }
 
-export function conferirPagamento(valor: number, desconto: number, falta: number): ConferenciaPagamento {
-  const v = r2(Math.max(valor || 0, 0));
+export function conferirPagamento(valorCheio: number, desconto: number, falta: number): ConferenciaPagamento {
+  const v = r2(Math.max(valorCheio || 0, 0));
   const d = r2(Math.max(desconto || 0, 0));
   const f = r2(Math.max(falta || 0, 0));
-  const quita = r2(v + d);
-  const passou = quita > f + 0.009;
-  // Digitou o que faltava inteiro e ainda pôs desconto → o cliente pagou "falta − desconto"
-  const sugestao = passou && d > 0 && f > d && Math.abs(v - f) < 0.01 ? r2(f - d) : null;
-  return { noCaixa: v, quita, passou, sugestao };
+  return {
+    noCaixa: r2(Math.max(v - d, 0)),
+    quita: v,
+    passou: v > f + 0.009,
+    descontoDemais: d > 0 && d >= v - 0.009,
+  };
 }
 
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 /** Linha curta para mostrar embaixo do formulário */
 export function textoConferencia(c: ConferenciaPagamento, desconto: number, falta: number): string {
-  if (!c.noCaixa) return '';
-  const base = desconto > 0
-    ? `Entra no caixa: ${brl(c.noCaixa)} · com o desconto de ${brl(desconto)}, quita ${brl(c.quita)} de ${brl(falta)}`
+  if (!c.quita) return '';
+  if (c.descontoDemais) return `O desconto (${brl(desconto)}) é igual ou maior que o valor: não entra nada no caixa.`;
+  return desconto > 0
+    ? `Entra no caixa: ${brl(c.noCaixa)} (${brl(c.quita)} − desconto ${brl(desconto)}) · quita ${brl(c.quita)} de ${brl(falta)}`
     : `Entra no caixa: ${brl(c.noCaixa)} de ${brl(falta)} que falta`;
-  return base;
 }

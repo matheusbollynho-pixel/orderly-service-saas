@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { pedirMotivoEstorno } from '@/lib/estorno';
 import { useStore } from '@/contexts/StoreContext';
 import { matchesSearch } from '@/lib/textSearch';
@@ -168,15 +169,15 @@ export function PaymentsTab({ orders, isLoading, period, onPeriodChange, onAddPa
     const discountAmount = parseFloat(state?.discount_amount || '0') || 0;
     const method = state?.method;
     if (!amount || amount <= 0 || !method || discountAmount < 0) return;
+    // Valor digitado = CHEIO; grava como recebido "cheio − desconto" (o que entra no caixa)
     const conf = conferirPagamento(amount, discountAmount, falta);
+    if (conf.descontoDemais) { toast.error('O desconto é igual ou maior que o valor: não sobra nada para entrar no caixa.'); return; }
     if (conf.passou && !(await confirmar({
-      titulo: 'O valor + desconto passa do que falta',
-      descricao: conf.sugestao != null
-        ? `Falta R$ ${falta.toFixed(2).replace('.', ',')}. Com R$ ${discountAmount.toFixed(2).replace('.', ',')} de desconto, o cliente paga R$ ${conf.sugestao.toFixed(2).replace('.', ',')}. No "Valor recebido" vai só o que o cliente pagou. Salvar R$ ${amount.toFixed(2).replace('.', ',')} mesmo assim?`
-        : `Falta R$ ${falta.toFixed(2).replace('.', ',')} e você está quitando R$ ${conf.quita.toFixed(2).replace('.', ',')}. Salvar mesmo assim?`,
+      titulo: 'O valor passa do que falta',
+      descricao: `Falta R$ ${falta.toFixed(2).replace('.', ',')} e você está quitando R$ ${conf.quita.toFixed(2).replace('.', ',')}. Salvar mesmo assim?`,
       verbo: 'Salvar mesmo assim',
     }))) return;
-    onAddPayment({ order_id: orderId, amount, discount_amount: discountAmount, method, notes: state?.notes || null });
+    onAddPayment({ order_id: orderId, amount: conf.noCaixa, discount_amount: discountAmount, method, notes: state?.notes || null });
     setAdding(prev => ({ ...prev, [orderId]: { amount: '', discount_amount: '', method, notes: state?.notes } }));
   };
 
@@ -315,7 +316,7 @@ export function PaymentsTab({ orders, isLoading, period, onPeriodChange, onAddPa
 
                 <div className="grid grid-cols-1 sm:grid-cols-7 gap-2" onClick={(e) => e.stopPropagation()}>
                   <Input
-                    placeholder="Valor recebido"
+                    placeholder="Valor (sem tirar o desconto)"
                     title="O que o cliente pagou (entra no caixa). O desconto vai no campo ao lado."
                     value={adding[o.id]?.amount || ''}
                     onChange={(e) => setAdding(prev => {

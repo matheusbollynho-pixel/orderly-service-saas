@@ -676,13 +676,12 @@ export function OrderDetails({
     const discountAmount = parseFloat(paymentForm.discount_amount || '0') || 0;
     if (!amount || amount <= 0) return;
     if (discountAmount < 0) return;
-    // Valor = o que o cliente pagou (entra no caixa). Se valor + desconto passa do que falta, é quase sempre o total cheio digitado.
+    // Valor digitado = CHEIO (sem tirar o desconto). Grava como recebido "cheio − desconto" (o que entra no caixa).
     const conf = conferirPagamento(amount, discountAmount, pending);
+    if (conf.descontoDemais) { toast.error('O desconto é igual ou maior que o valor: não sobra nada para entrar no caixa.'); return; }
     if (conf.passou && !(await confirmar({
-      titulo: 'O valor + desconto passa do que falta',
-      descricao: conf.sugestao != null
-        ? `Falta R$ ${pending.toFixed(2).replace('.', ',')}. Com R$ ${discountAmount.toFixed(2).replace('.', ',')} de desconto, o cliente paga R$ ${conf.sugestao.toFixed(2).replace('.', ',')}. No campo "Valor recebido" vai só o que o cliente pagou (é isso que entra no caixa). Salvar R$ ${amount.toFixed(2).replace('.', ',')} mesmo assim?`
-        : `Falta R$ ${pending.toFixed(2).replace('.', ',')} e você está quitando R$ ${conf.quita.toFixed(2).replace('.', ',')}. Salvar mesmo assim?`,
+      titulo: 'O valor passa do que falta',
+      descricao: `Falta R$ ${pending.toFixed(2).replace('.', ',')} e você está quitando R$ ${conf.quita.toFixed(2).replace('.', ',')}. Salvar mesmo assim?`,
       verbo: 'Salvar mesmo assim',
     }))) return;
     if (!paymentForm.finalized_by_staff_id) {
@@ -691,7 +690,7 @@ export function OrderDetails({
     }
     onAddPayment({
       order_id: order.id,
-      amount,
+      amount: conf.noCaixa,
       discount_amount: discountAmount,
       method: paymentForm.method,
       notes: [paymentForm.method === 'cartao' && parcelasCartao > 1 ? `crédito ${parcelasCartao}x` : '', paymentForm.notes?.trim() ?? '']
@@ -2136,7 +2135,7 @@ const renderDeliverySection = () => {
                 {(() => {
                   const pb = order.status === 'concluida_entregue' || !paymentForm.finalized_by_staff_id || !order.mechanic_id;
                   return (<>
-                  <Input placeholder="Valor recebido" title="O que o cliente pagou (entra no caixa). O desconto vai no campo ao lado." value={paymentForm.amount} onChange={(e) => setPaymentForm((prev) => ({ ...prev, amount: e.target.value }))} className="h-9 sm:col-span-2" type="number" min="0" step="0.01" disabled={pb} />
+                  <Input placeholder="Valor (sem tirar o desconto)" title="Valor cheio, sem tirar o desconto. O desconto vai no campo ao lado; no caixa entra valor − desconto." value={paymentForm.amount} onChange={(e) => setPaymentForm((prev) => ({ ...prev, amount: e.target.value }))} className="h-9 sm:col-span-2" type="number" min="0" step="0.01" disabled={pb} />
                   {podeDesconto && <Input placeholder="Desconto (R$)" value={paymentForm.discount_amount} onChange={(e) => setPaymentForm((prev) => ({ ...prev, discount_amount: e.target.value }))} className="h-9" type="number" min="0" step="0.01" disabled={pb} />}
                   <Select
                     value={paymentForm.method}
@@ -2182,16 +2181,9 @@ const renderDeliverySection = () => {
                 if (!valor || paymentForm.method === 'fiado') return null;
                 const conf = conferirPagamento(valor, desc, pending);
                 return (
-                  <div className={`rounded-md px-2.5 py-1.5 text-xs ${conf.passou ? 'bg-amber-500/15 text-amber-600' : 'bg-muted/40 text-muted-foreground'}`}>
+                  <div className={`rounded-md px-2.5 py-1.5 text-xs ${conf.passou || conf.descontoDemais ? 'bg-amber-500/15 text-amber-600' : 'bg-muted/40 text-muted-foreground'}`}>
                     {textoConferencia(conf, desc, pending)}
-                    {conf.passou && (
-                      <span className="block font-medium">
-                        ⚠️ Passa do que falta. No "Valor recebido" vai só o que o cliente pagou{conf.sugestao != null ? `: R$ ${conf.sugestao.toFixed(2).replace('.', ',')}` : ''}.
-                        {conf.sugestao != null && (
-                          <button type="button" className="ml-2 underline" onClick={() => setPaymentForm((prev) => ({ ...prev, amount: String(conf.sugestao) }))}>Usar R$ {conf.sugestao.toFixed(2).replace('.', ',')}</button>
-                        )}
-                      </span>
-                    )}
+                    {conf.passou && <span className="block font-medium">⚠️ O valor passa do que falta na OS.</span>}
                   </div>
                 );
               })()}
