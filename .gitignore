@@ -35,3 +35,6 @@ Tools_supabase/
 supabase.exe/
 supabase/Supabase-exe/
 orderly-service-main-backup-08-03-2026/
+
+# nunca subir segredo: o .env só tem a URL e a chave pública do Supabase
+orderly-service-main-backup-08-03-2026/**/.env
