@@ -1049,6 +1049,8 @@ Retirada: ${retiradaInfo}`;
             isUpdating={isUpdating}
             isAdmin={isAdmin}
             canAccessPayments={canAccessReports}
+            onEtapaMudou={(os) => setSelectedOrder(prev => prev && prev.id === os.id ? { ...prev, ...os } : prev)}
+            onPronta={(nova, voltar) => { setDesfazerPronta(() => voltar); setAvisoPronta(nova); }}
           />
         )}
 

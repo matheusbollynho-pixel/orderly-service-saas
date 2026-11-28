@@ -77,6 +77,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { useVehicleLabel } from '@/hooks/useVehicleLabel';
 import { AvisoFiadoCliente } from '@/components/fiado/AvisoFiadoCliente';
 import { acrescimoParcela, valorComJuros } from '../../supabase/functions/_shared/jurosParcelamento';
+import { ETAPAS, acoesDa, etapaDe, type Etapa } from '@/lib/etapaOS';
+import { useExecutarEtapa } from '@/components/oficina/useExecutarEtapa';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { cn } from '@/lib/utils';
 
 interface OrderDetailsProps {
   order: ServiceOrder;
@@ -100,6 +104,10 @@ interface OrderDetailsProps {
   isUpdating?: boolean;
   isAdmin?: boolean;
   canAccessPayments?: boolean;
+  /** v2: a etapa mudou pelos botões (ou voltou no desfazer) — atualizar a OS aberta. */
+  onEtapaMudou?: (os: ServiceOrder) => void;
+  /** v2: ficou Pronta pelos botões — abrir "Avisar o cliente?" com o desfazer. */
+  onPronta?: (nova: ServiceOrder, desfazer: () => Promise<boolean>) => void;
 }
 
 export function OrderDetails({
@@ -124,6 +132,8 @@ export function OrderDetails({
   isUpdating = false,
   isAdmin = false,
   canAccessPayments = true,
+  onEtapaMudou,
+  onPronta,
 }: OrderDetailsProps) {
   const navigate = useNavigate();
   const { members: teamMembers } = useTeamMembers();
@@ -521,6 +531,28 @@ export function OrderDetails({
   const totalSettled = totalPaid + totalDiscount;
   const temFiado = canAccessPlano('fiados');
   const pending = Math.max(totalOS - totalSettled, 0);
+
+  // v2: etapa da moto com os mesmos botões de 1 toque do Quadro (lib/etapaOS + useExecutarEtapa)
+  const etapa = etapaDe(order);
+  const { executar: executarEtapa, mexendo: mexendoEtapa, dialogo: dialogoEtapa } = useExecutarEtapa({ onPronta, onMudou: onEtapaMudou });
+  // Entregue: mesmas travas de antes — quitada (ou resto no Fiado), assinatura de entrega (menos Express) e mecânico
+  const marcarEntregue = () => {
+    if (order.status === 'concluida_entregue') return;
+    if (totalOS - totalSettled > 0.01) {
+      toast.error(`Falta R$ ${(totalOS - totalSettled).toFixed(2).replace('.', ',')} nesta OS. ${temFiado ? 'Receba tudo ou mande o restante pro Fiado' : 'Receba tudo'} antes de marcar Concluída e Entregue.`, { duration: 7000 });
+      return;
+    }
+    if (!deliverySignatureData && !isExpress) {
+      toast.error('É necessário coletar a assinatura de entrega do veículo antes de marcar como Concluída e Pago.');
+      return;
+    }
+    if (!order.mechanic_id) {
+      toast.error('Selecione o mecânico responsável antes de avançar o status da OS.');
+      return;
+    }
+    setShowExitDateEditor(false);
+    onStatusChange('concluida_entregue');
+  };
   const methodOptions: Array<{ value: PaymentMethod; label: string }> = [
     { value: 'dinheiro', label: 'Dinheiro' },
     { value: 'pix', label: 'Pix' },
@@ -1225,78 +1257,45 @@ const renderDeliverySection = () => {
       <Card className="card-elevated">
         <CardContent className="p-4 space-y-3">
           {/* ...existing code... */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium text-foreground whitespace-nowrap">Status</span>
-            <div className="flex items-center gap-2">
-              <StatusBadge status={order.status} />
-              <Select 
-                value={order.status}
-                onValueChange={(value) => {
-                  if (order.status === 'concluida_entregue') return; // Bloqueia alteração
-                  // Só entrega quitada: paga tudo ou o resto vai pro Fiado (o banco também bloqueia)
-                  if (value === 'concluida_entregue' && totalOS - totalSettled > 0.01) {
-                    toast.error(`Falta R$ ${(totalOS - totalSettled).toFixed(2).replace('.', ',')} nesta OS. ${temFiado ? 'Receba tudo ou mande o restante pro Fiado' : 'Receba tudo'} antes de marcar Concluída e Entregue.`, { duration: 7000 });
-                    return;
-                  }
-                  // Permite selecionar 'concluida_entregue' só após assinatura de entrega
-                  if (value === 'concluida_entregue' && !deliverySignatureData && !isExpress) {
-                    toast.error('É necessário coletar a assinatura de entrega do veículo antes de marcar como Concluída e Pago.');
-                    return;
-                  }
-
-                  // Mecânico obrigatório para qualquer status além de "aberta"
-                  if (value !== 'aberta' && !order.mechanic_id) {
-                    toast.error('Selecione o mecânico responsável antes de avançar o status da OS.');
-                    return;
-                  }
-
-                  // v2: o status da OS manda na Oficina. Aberta = Na fila; Em andamento = Em serviço
-                  // (já vem preenchido; "Esperando peça" se escolhe embaixo); Concluída = Pronta.
-                  if (value === 'aberta' && order.status !== 'aberta') {
-                    onUpdateOrder?.({ id: order.id, status_oficina: 'aguardando_inspecao' });
-                  }
-                  if (value === 'em_andamento' && order.status !== 'em_andamento') {
-                    onUpdateOrder?.({ id: order.id, status_oficina: 'em_servico' });
-                  }
-
-                  if (value === 'concluida' && order.status !== 'concluida') {
-                    const servicosSemMecanico = (order.materials || []).filter(m => m.is_service === true && !m.mechanic_id);
-                    if (servicosSemMecanico.length > 0) {
-                      if (order.mechanic_id) {
-                        // Auto-atribui o mecânico da OS aos serviços sem mecânico
-                        servicosSemMecanico.forEach(m => onUpdateMaterial?.(m.id, 'mechanic_id', order.mechanic_id!));
-                      } else {
-                        toast.error(`Existem ${servicosSemMecanico.length} serviço(s) sem mecânico atribuído:\n${servicosSemMecanico.map(m => `• ${m.descricao}`).join('\n')}\n\nAtribua um mecânico à OS ou a cada serviço antes de concluir.`);
-                        return;
-                      }
-                    }
-                    const today = formatDateToInput(new Date().toISOString());
-                    setExitDate(today);
-                    dispatchExitDateUpdate(today);
-                    setShowExitDateEditor(false);
-                    // Oficina: Pronta
-                    onUpdateOrder?.({ id: order.id, status_oficina: 'pronta_para_buscar' });
-                  }
-
-                  if (value !== 'concluida') {
-                    setShowExitDateEditor(false);
-                  }
-
-                  onStatusChange(value as OrderStatus);
-                }}
-                disabled={isUpdating || order.status === 'concluida_entregue'}
-              >
-                <SelectTrigger className="w-[140px] h-8 text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="aberta">Aberta</SelectItem>
-                  <SelectItem value="em_andamento">Em Andamento</SelectItem>
-                  <SelectItem value="concluida">Concluída</SelectItem>
-                  <SelectItem value="concluida_entregue">Concluída e Entregue</SelectItem>
-                </SelectContent>
-              </Select>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-foreground whitespace-nowrap">Etapa</span>
+              <div className="flex items-center gap-2">
+                <span className={cn('rounded-full border px-2.5 py-1 text-xs font-semibold', ETAPAS[etapa].fundo, ETAPAS[etapa].cor)}>
+                  {ETAPAS[etapa].nome}
+                </span>
+                {order.status !== 'concluida_entregue' && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" disabled={isUpdating || mexendoEtapa === order.id}>
+                        Mudar etapa…
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {(['fila', 'servico', 'peca', 'pronta'] as Exclude<Etapa, 'entregue'>[]).filter((e) => e !== etapa).map((e) => (
+                        <DropdownMenuItem key={e} onClick={() => { void executarEtapa(order, e); }}>{ETAPAS[e].nome}</DropdownMenuItem>
+                      ))}
+                      <DropdownMenuItem onClick={marcarEntregue}>Concluída e Entregue</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
             </div>
+            {order.status !== 'concluida_entregue' && (acoesDa(etapa).length > 0 || etapa === 'pronta') && (
+              <div className="flex gap-2">
+                {acoesDa(etapa).map((a, i) => (
+                  <Button key={a.destino} disabled={isUpdating || mexendoEtapa === order.id} onClick={() => { void executarEtapa(order, a.destino); }}
+                    variant={i === 0 ? 'default' : 'outline'} className={cn('h-11 flex-1', i > 0 && 'flex-none px-4')}>
+                    {a.rotulo}
+                  </Button>
+                ))}
+                {etapa === 'pronta' && (
+                  <Button variant="outline" className="h-11 flex-1" disabled={isUpdating} onClick={marcarEntregue}>
+                    Concluída e Entregue
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex items-center justify-between gap-3">
             <span className="text-sm font-medium text-foreground whitespace-nowrap">Mecânico</span>
@@ -1414,25 +1413,6 @@ const renderDeliverySection = () => {
               />
             </div>
 
-            {/* v2: situação dentro de "Em andamento" (o resto vem do status da OS) */}
-            {order.status === 'em_andamento' && (
-              <div className="flex items-center justify-between gap-3">
-                <Label className="text-sm font-medium text-foreground whitespace-nowrap">Situação</Label>
-                <Select
-                  value={order.status_oficina === 'aguardando_peca' ? 'aguardando_peca' : 'em_servico'}
-                  onValueChange={(v) => onUpdateOrder?.({ id: order.id, status_oficina: v as StatusOficina })}
-                  disabled={isUpdating}
-                >
-                  <SelectTrigger className="w-[200px] h-10 text-sm">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="em_servico" className="text-sm">Em serviço</SelectItem>
-                    <SelectItem value="aguardando_peca" className="text-sm">Esperando peça</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
           </CardContent>
         </Card>
       )}
@@ -2460,6 +2440,7 @@ const renderDeliverySection = () => {
           </Button>
         </div>
       </div>
+      {dialogoEtapa}
     </>
   );
 }

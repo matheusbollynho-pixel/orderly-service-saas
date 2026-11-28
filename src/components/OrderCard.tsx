@@ -1,5 +1,6 @@
-import { ServiceOrder, STATUS_OFICINA_LABELS, STATUS_OFICINA_COLORS } from '@/types/service-order';
-import { StatusBadge } from './StatusBadge';
+import { ServiceOrder } from '@/types/service-order';
+import { ETAPAS, etapaDe } from '@/lib/etapaOS';
+import { cn } from '@/lib/utils';
 import { Card, CardContent } from '@/components/ui/card';
 import { MapPin, Phone, Wrench, ChevronRight, Calendar } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
@@ -33,12 +34,10 @@ export function OrderCard({ order, onClick }: OrderCardProps) {
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-2.5">
               <h3 className="font-bold text-foreground truncate text-[18px] tracking-[0.02em]">{order.client_name}</h3>
-              <StatusBadge status={order.status} />
-              {order.status_oficina && (
-                <span className={`text-[9px] font-semibold uppercase tracking-[0.1em] px-2 py-0.5 rounded-full border ${STATUS_OFICINA_COLORS[order.status_oficina]}`}>
-                  {STATUS_OFICINA_LABELS[order.status_oficina]}
-                </span>
-              )}
+              {/* v2: selo único da etapa (o mesmo do Quadro e de dentro da OS) */}
+              <span className={cn('shrink-0 text-[10px] font-semibold uppercase tracking-[0.08em] px-2 py-0.5 rounded-full border', ETAPAS[etapaDe(order)].fundo, ETAPAS[etapaDe(order)].cor)}>
+                {ETAPAS[etapaDe(order)].nome}
+              </span>
               {isExpress && (
                 <span className="text-[9px] font-semibold uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-[#C1272D]/20 text-[#C1272D] border border-[#C1272D]/40">
                   Express

@@ -3,18 +3,15 @@
 import { useMemo, useState } from 'react';
 import { differenceInDays, format, isPast, isToday, parseISO } from 'date-fns';
 import { AlertTriangle, CheckCircle2, Clock, Loader2, Search, User } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 import { matchesSearch } from '@/lib/textSearch';
 import { useMechanics } from '@/hooks/useMechanics';
-import { useMudarEtapa, useOficinaAtivas } from '@/hooks/useOficina';
-import { ETAPAS, acoesDa, etapaDe, precisaMecanico, type Etapa } from '@/lib/etapaOS';
+import { useOficinaAtivas } from '@/hooks/useOficina';
+import { ETAPAS, acoesDa, etapaDe, type Etapa } from '@/lib/etapaOS';
+import { useExecutarEtapa } from '@/components/oficina/useExecutarEtapa';
 import type { ServiceOrder } from '@/types/service-order';
 
 type Urgencia = 'atrasada' | 'hoje' | 'ok' | 'sem_previsao';
@@ -36,11 +33,9 @@ export default function QuadroOficinaPage({ onSelectOrder, onPronta, filtroInici
 }) {
   const { data: ativas = [], isLoading, isError, refetch } = useOficinaAtivas();
   const { mechanics } = useMechanics();
-  const { mudar, desfazer } = useMudarEtapa();
+  const { executar, mexendo, dialogo } = useExecutarEtapa({ onPronta });
   const [filtro, setFiltro] = useState<Etapa | 'todas'>(filtroInicial ?? 'todas');
   const [busca, setBusca] = useState('');
-  const [escolherMecanico, setEscolherMecanico] = useState<{ os: ServiceOrder; destino: Exclude<Etapa, 'entregue'> } | null>(null);
-  const [mexendo, setMexendo] = useState<string | null>(null);
 
   const comEtapa = useMemo(() => ativas.map((os) => ({ os, etapa: etapaDe(os) })), [ativas]);
   const contagem = useMemo(() => {
@@ -58,22 +53,6 @@ export default function QuadroOficinaPage({ onSelectOrder, onPronta, filtroInici
       if (ua !== ub) return ua - ub;
       return (a.os.entry_date ?? '').localeCompare(b.os.entry_date ?? '');
     }), [comEtapa, filtro, busca]);
-
-  const executar = async (os: ServiceOrder, destino: Exclude<Etapa, 'entregue'>, mecanicoId?: string) => {
-    if (!mecanicoId && precisaMecanico(destino, os.mechanic_id)) { setEscolherMecanico({ os, destino }); return; }
-    setMexendo(os.id);
-    try {
-      const { nova, anterior } = await mudar.mutateAsync({ os, destino, mecanicoId });
-      const voltar = () => desfazer(nova, anterior);
-      if (destino === 'pronta' && onPronta) {
-        onPronta(nova, voltar);   // a janela "Avisar o cliente?" traz o Desfazer
-      } else {
-        toast(`${os.client_name.split(' ')[0]}: ${ETAPAS[destino].nome}`, { duration: 5000, action: { label: 'Desfazer', onClick: () => { void voltar(); } } });
-      }
-    } catch { /* toast já mostrado */ } finally {
-      setMexendo(null);
-    }
-  };
 
   const nomeMecanico = (id?: string | null) => mechanics.find((m) => m.id === id)?.name;
 
@@ -158,26 +137,7 @@ export default function QuadroOficinaPage({ onSelectOrder, onPronta, filtroInici
         </div>
       )}
 
-      {/* "Quem vai fazer?" — escolhe o mecânico e já avança */}
-      {escolherMecanico && (
-        <AlertDialog open onOpenChange={(a) => { if (!a) setEscolherMecanico(null); }}>
-          <AlertDialogContent className="max-sm:top-auto max-sm:bottom-0 max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none max-sm:pb-8">
-            <AlertDialogHeader>
-              <AlertDialogTitle className="text-left">Quem vai fazer?</AlertDialogTitle>
-              <AlertDialogDescription className="text-left">{escolherMecanico.os.client_name} · {escolherMecanico.os.equipment}</AlertDialogDescription>
-            </AlertDialogHeader>
-            <div className="grid grid-cols-2 gap-2">
-              {mechanics.filter((m) => m.active !== false).map((m) => (
-                <Button key={m.id} variant="outline" className="h-14 text-base"
-                  onClick={() => { const p = escolherMecanico; setEscolherMecanico(null); void executar(p.os, p.destino, m.id); }}>
-                  {m.name}
-                </Button>
-              ))}
-            </div>
-            <Button variant="ghost" className="h-12" onClick={() => setEscolherMecanico(null)}>Cancelar</Button>
-          </AlertDialogContent>
-        </AlertDialog>
-      )}
+      {dialogo}
     </div>
   );
 }
