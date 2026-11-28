@@ -81,6 +81,8 @@ export default function Index() {
   const limparCaixaFoco = useCallback(() => setCaixaFoco(undefined), []);
   const [filtroQuadro, setFiltroQuadro] = useState<import('@/lib/etapaOS').Etapa | 'todas'>('todas');
   const [desfazerPronta, setDesfazerPronta] = useState<(() => Promise<boolean>) | null>(null);
+  // v2: OS aberta pelo botão "Entregar e receber" do Quadro já abre a janela de entrega
+  const [abrirEntrega, setAbrirEntrega] = useState(false);
   const { settings: storeSettings } = useStoreSettings();
   const [currentView, setCurrentView] = useState<View>(() => lerTelaInicial(permissions));
   useEffect(() => { if (currentView !== 'fiados') setFiadoFoco(undefined); }, [currentView]);
@@ -303,6 +305,7 @@ Retirada: ${retiradaInfo}`;
   };
 
   const handleOrderClick = (order: ServiceOrder) => {
+    setAbrirEntrega(false);
     setSelectedOrder(order);
     setCurrentView('details');
   };
@@ -930,10 +933,16 @@ Retirada: ${retiradaInfo}`;
             key={filtroQuadro}
             filtroInicial={filtroQuadro}
             onSelectOrder={(order) => {
+              setAbrirEntrega(false);
               setSelectedOrder(order);
               setCurrentView('details');
             }}
             onPronta={(nova, voltar) => { setDesfazerPronta(() => voltar); setAvisoPronta(nova); }}
+            onEntregar={(order) => {
+              setAbrirEntrega(true);
+              setSelectedOrder(order);
+              setCurrentView('details');
+            }}
           />
         )}
 
@@ -1059,6 +1068,7 @@ Retirada: ${retiradaInfo}`;
             canAccessPayments={canAccessReports}
             onEtapaMudou={(os) => setSelectedOrder(prev => prev && prev.id === os.id ? { ...prev, ...os } : prev)}
             onPronta={(nova, voltar) => { setDesfazerPronta(() => voltar); setAvisoPronta(nova); }}
+            abrirEntregaInicial={abrirEntrega}
           />
         )}
 

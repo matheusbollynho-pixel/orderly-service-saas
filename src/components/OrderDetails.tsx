@@ -109,6 +109,8 @@ interface OrderDetailsProps {
   onEtapaMudou?: (os: ServiceOrder) => void;
   /** v2: ficou Pronta pelos botões — abrir "Avisar o cliente?" com o desfazer. */
   onPronta?: (nova: ServiceOrder, desfazer: () => Promise<boolean>) => void;
+  /** v2: abrir já com a janela "Entregar e receber" (veio do botão do Quadro). */
+  abrirEntregaInicial?: boolean;
 }
 
 export function OrderDetails({
@@ -135,6 +137,7 @@ export function OrderDetails({
   canAccessPayments = true,
   onEtapaMudou,
   onPronta,
+  abrirEntregaInicial = false,
 }: OrderDetailsProps) {
   const navigate = useNavigate();
   const { members: teamMembers } = useTeamMembers();
@@ -554,6 +557,54 @@ export function OrderDetails({
     setShowExitDateEditor(false);
     onStatusChange('concluida_entregue');
   };
+
+  // v2: "Entregar e receber" — receber o que falta, quem retira e assinatura (Express pula), numa janela só
+  const podeAbrirEntrega = order.status !== 'concluida_entregue' && (etapa === 'pronta' || isExpress);
+  const [entregarAberto, setEntregarAberto] = useState(false);
+  const abrirEntrega = () => {
+    setPaymentForm((prev) => ({ ...prev, amount: prev.amount || (pending > 0.009 ? pending.toFixed(2) : '') }));
+    setEntregarAberto(true);
+  };
+  useEffect(() => {
+    if (abrirEntregaInicial && podeAbrirEntrega) abrirEntrega();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [abrirEntregaInicial, order.id]);
+  const confirmarEntrega = async () => {
+    if (!order.mechanic_id) { toast.error('Selecione o mecânico responsável antes de entregar.'); return; }
+    if (!isExpress && !deliverySignatureData) { toast.error('Falta a assinatura de quem está retirando a moto.'); return; }
+    if (pending > 0.009) {
+      if (!paymentForm.finalized_by_staff_id) { toast.error('Escolha quem está recebendo.'); return; }
+      const valor = parseFloat(paymentForm.amount || '') || 0;
+      const desconto = parseFloat(paymentForm.discount_amount || '0') || 0;
+      const conf = conferirPagamento(valor, desconto, pending);
+      if (conf.descontoDemais) { toast.error('O desconto é igual ou maior que o valor.'); return; }
+      if (conf.quita < pending - 0.009) {
+        toast.error(`Falta R$ ${(pending - conf.quita).toFixed(2).replace('.', ',')}. Receba tudo${temFiado ? ' ou mande o resto pro Fiado' : ''}.`, { duration: 7000 });
+        return;
+      }
+      if (conf.passou && !(await confirmar({
+        titulo: 'O valor passa do que falta',
+        descricao: `Falta R$ ${pending.toFixed(2).replace('.', ',')} e você está quitando R$ ${conf.quita.toFixed(2).replace('.', ',')}. Salvar mesmo assim?`,
+        verbo: 'Salvar mesmo assim',
+      }))) return;
+      // Quitou com a moto Pronta (ou Express): a tela principal já marca Entregue sozinha
+      onAddPayment?.({
+        order_id: order.id,
+        amount: conf.noCaixa,
+        discount_amount: desconto,
+        method: paymentForm.method,
+        notes: [paymentForm.method === 'cartao' && parcelasCartao > 1 ? `crédito ${parcelasCartao}x` : '', paymentForm.notes?.trim() ?? ''].filter(Boolean).join(' · ') || null,
+        finalized_by_staff_id: paymentForm.finalized_by_staff_id || null,
+      });
+      setPaymentForm((prev) => ({ ...prev, amount: '', discount_amount: '' }));
+      setParcelasCartao(1);
+    } else {
+      setShowExitDateEditor(false);
+      onStatusChange('concluida_entregue');
+    }
+    setEntregarAberto(false);
+    toast.success('Moto entregue!');
+  };
   const methodOptions: Array<{ value: PaymentMethod; label: string }> = [
     { value: 'dinheiro', label: 'Dinheiro' },
     { value: 'pix', label: 'Pix' },
@@ -710,7 +761,7 @@ export function OrderDetails({
   const handleAddPayment = async () => {
     if (!onAddPayment) return;
     if (!deliverySignatureData && !isExpress) {
-      toast.error('É necessário coletar a assinatura do Termo de Entrega do Veículo antes de registrar o pagamento.');
+      toast.error(podeAbrirEntrega ? 'Pra receber na entrega, use o botão "Entregar e receber" lá em cima (a assinatura fica nele).' : 'É necessário coletar a assinatura do Termo de Entrega do Veículo antes de registrar o pagamento.');
       return;
     }
     const amount = parseFloat(paymentForm.amount || '');
@@ -1279,7 +1330,7 @@ const renderDeliverySection = () => {
                       {(['fila', 'servico', 'peca', 'pronta'] as Exclude<Etapa, 'entregue'>[]).filter((e) => e !== etapa).map((e) => (
                         <DropdownMenuItem key={e} onClick={() => { void executarEtapa(order, e); }}>{ETAPAS[e].nome}</DropdownMenuItem>
                       ))}
-                      <DropdownMenuItem onClick={marcarEntregue}>Concluída e Entregue</DropdownMenuItem>
+                      <DropdownMenuItem onClick={podeAbrirEntrega ? abrirEntrega : marcarEntregue}>Concluída e Entregue</DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
@@ -1294,8 +1345,8 @@ const renderDeliverySection = () => {
                   </Button>
                 ))}
                 {etapa === 'pronta' && (
-                  <Button variant="outline" className="h-11 flex-1" disabled={isUpdating} onClick={marcarEntregue}>
-                    Concluída e Entregue
+                  <Button className="h-11 flex-1" disabled={isUpdating} onClick={abrirEntrega}>
+                    Entregar e receber
                   </Button>
                 )}
               </div>
@@ -2322,7 +2373,7 @@ const renderDeliverySection = () => {
       )}
 
       {/* Termo de Entrega do Veículo */}
-      {canAccessPayments && !isExpress && (
+      {canAccessPayments && !isExpress && (order.status === 'concluida_entregue' || !podeAbrirEntrega) && (
         <Card className="card-elevated">
           <CardContent className="p-4">
             {renderDeliverySection()}
@@ -2445,6 +2496,70 @@ const renderDeliverySection = () => {
         </div>
       </div>
       {dialogoEtapa}
+      <Dialog open={entregarAberto} onOpenChange={setEntregarAberto}>
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Entregar a moto de {order.client_name.split(' ')[0]}</DialogTitle></DialogHeader>
+          <p className={cn('text-sm font-semibold', pending > 0.009 ? 'text-amber-500' : 'text-green-500')}>
+            {pending > 0.009 ? `Falta R$ ${pending.toFixed(2).replace('.', ',')}` : 'Já está pago ✓'}
+          </p>
+          {pending > 0.009 && (
+            <section className="space-y-2 rounded-lg border border-border p-3">
+              <p className="text-sm font-semibold">1. Receber</p>
+              <Select value={paymentForm.finalized_by_staff_id || ''} onValueChange={(v) => setPaymentForm((prev) => ({ ...prev, finalized_by_staff_id: v }))}>
+                <SelectTrigger className="h-10"><SelectValue placeholder="Quem está recebendo?" /></SelectTrigger>
+                <SelectContent>
+                  {teamMembers.map((m) => (<SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>))}
+                </SelectContent>
+              </Select>
+              <div className="grid grid-cols-2 gap-2">
+                <Input type="number" min="0" step="0.01" className="h-10" placeholder="Valor (sem tirar o desconto)" value={paymentForm.amount}
+                  onChange={(e) => setPaymentForm((prev) => ({ ...prev, amount: e.target.value }))} />
+                <Select value={paymentForm.method === 'fiado' ? 'dinheiro' : paymentForm.method} onValueChange={(v) => setPaymentForm((prev) => ({ ...prev, method: v as PaymentMethod }))}>
+                  <SelectTrigger className="h-10"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {methodOptions.filter((o) => o.value !== 'fiado').map((o) => (<SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>))}
+                  </SelectContent>
+                </Select>
+                {podeDesconto && (
+                  <Input type="number" min="0" step="0.01" className="h-10" placeholder="Desconto (R$)" value={paymentForm.discount_amount}
+                    onChange={(e) => setPaymentForm((prev) => ({ ...prev, discount_amount: e.target.value }))} />
+                )}
+                {paymentForm.method === 'cartao' && (
+                  <Select value={String(parcelasCartao)} onValueChange={(v) => setParcelasCartao(Number(v))}>
+                    <SelectTrigger className="h-10"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => (<SelectItem key={n} value={String(n)}>{n === 1 ? 'Crédito à vista' : `Crédito ${n}x`}</SelectItem>))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+              {(() => {
+                const valor = parseFloat(paymentForm.amount || '') || 0;
+                const desc = parseFloat(paymentForm.discount_amount || '0') || 0;
+                if (!valor) return null;
+                return <p className="text-xs text-muted-foreground">{textoConferencia(conferirPagamento(valor, desc, pending), desc, pending)}</p>;
+              })()}
+              {temFiado && (
+                <Button variant="outline" className="w-full" onClick={() => { setEntregarAberto(false); setShowFiadoDialog(true); }}>
+                  Mandar o resto pro Fiado
+                </Button>
+              )}
+            </section>
+          )}
+          {isExpress ? (
+            <p className="text-xs text-muted-foreground">Express: não precisa de assinatura.</p>
+          ) : (
+            <section className="rounded-lg border border-border p-3">
+              <p className="text-sm font-semibold">{pending > 0.009 ? '2' : '1'}. Quem retira e assinatura</p>
+              {renderDeliverySection()}
+            </section>
+          )}
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setEntregarAberto(false)}>Cancelar</Button>
+            <Button onClick={() => { void confirmarEntrega(); }} disabled={isCreatingPayment || isUpdating}>Confirmar entrega</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

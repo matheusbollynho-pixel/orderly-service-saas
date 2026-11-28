@@ -25,8 +25,10 @@ const urgenciaDe = (prev?: string | null): Urgencia => {
 const ORDEM_URG: Urgencia[] = ['atrasada', 'hoje', 'sem_previsao', 'ok'];
 const FILTROS: (Etapa | 'todas')[] = ['todas', 'fila', 'servico', 'peca', 'pronta'];
 
-export default function QuadroOficinaPage({ onSelectOrder, onPronta, filtroInicial }: {
+export default function QuadroOficinaPage({ onSelectOrder, onPronta, onEntregar, filtroInicial }: {
   onSelectOrder: (order: ServiceOrder) => void;
+  /** Moto pronta: abre a OS já com a janela "Entregar e receber". */
+  onEntregar?: (order: ServiceOrder) => void;
   /** Moto ficou pronta: abre "Avisar o cliente?" (com o desfazer junto). */
   onPronta?: (nova: ServiceOrder, desfazer: () => Promise<boolean>) => void;
   /** Veio de um número do Início: já abre filtrado. */
@@ -127,6 +129,9 @@ export default function QuadroOficinaPage({ onSelectOrder, onPronta, filtroInici
                         </Button>
                       ))}
                     </div>
+                  )}
+                  {etapa === 'pronta' && onEntregar && (
+                    <Button className="h-14 w-full text-base" onClick={() => onEntregar(os)}>Entregar e receber</Button>
                   )}
                   {etapa === 'pronta' && (
                     <p className="flex items-center gap-1 text-sm text-green-500">
