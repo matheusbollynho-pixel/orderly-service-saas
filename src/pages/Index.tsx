@@ -55,6 +55,7 @@ import { Wrench, Search, Settings, Plus, Zap, ShoppingCart, ArrowLeft } from 'lu
 import { toast } from 'sonner';
 import { getMaintenanceKeywords, findKeywordInText, rescheduleMaintenanceReminder } from '@/services/maintenanceReminderService';
 import { quitarMarcaEntregue } from '@/lib/etapaOS';
+import { pagaSemEntregar, saldoOS } from '@/lib/saldoOS';
 
 
 
@@ -434,7 +435,12 @@ Retirada: ${retiradaInfo}`;
           setSelectedOrder(prev => {
             if (!prev) return null;
             const current = prev.materials || [];
-            return { ...prev, materials: [...current, saved] } as ServiceOrder;
+            const nova = { ...prev, materials: [...current, saved] } as ServiceOrder;
+            // OS que já estava paga e ganhou item novo: avisa a equipe quanto falta agora
+            if (pagaSemEntregar(prev) && !pagaSemEntregar(nova)) {
+              toast.warning(`Essa OS já estava paga. Com o item novo, falta R$ ${saldoOS(nova).falta.toFixed(2).replace('.', ',')}.`, { duration: 8000 });
+            }
+            return nova;
           });
 
           // Criar ou reprogramar lembrete baseado na descrição do item (Peças e Serviços)

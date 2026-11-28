@@ -701,7 +701,9 @@ export function OrderDetails({
   const handleCobrarAsaasWhatsApp = async () => {
     if (!asaasResult?.invoice_url || !order.client_phone) return;
     const phone = order.client_phone.replace(/\D/g, '');
-    const msg = `Olá${order.client_name ? ', ' + order.client_name.split(' ')[0] : ''}! 👋\n\nSegue o link para pagamento da sua OS:\n\n${asaasResult.invoice_url}\n\n_${storeSettings?.company_name || 'Oficina'}_`;
+    // Moto ainda na oficina: avisa que o valor pode mudar se precisar incluir algo
+    const aviso = ['fila', 'servico', 'peca'].includes(etapa) ? '\n\n⚠️ O serviço ainda não foi concluído: se for preciso incluir algo, o valor pode mudar.' : '';
+    const msg = `Olá${order.client_name ? ', ' + order.client_name.split(' ')[0] : ''}! 👋\n\nSegue o link para pagamento da sua OS:\n\n${asaasResult.invoice_url}${aviso}\n\n_${storeSettings?.company_name || 'Oficina'}_`;
     await sendWhatsAppText({ phone, text: msg, store_id: order.store_id });
   };
 

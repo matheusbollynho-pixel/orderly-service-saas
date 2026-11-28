@@ -1,6 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
 
+const AVISO_SERVICO_EM_ANDAMENTO = 'Serviço ainda não concluído: se for preciso incluir algo, o valor pode mudar.'
+
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -123,6 +125,7 @@ Deno.serve(async (req) => {
     let cpf: string | null = client_cpf_override
     let pending = 0
 
+    let servicoEmAndamento = false
     if (amount_override != null && amount_override > 0) {
       // Modo direto (Nota de Balcao)
       pending = amount_override
@@ -130,11 +133,13 @@ Deno.serve(async (req) => {
       // Modo OS: calcula da base de dados
       const { data: order } = await supabase
         .from('service_orders')
-        .select('id, client_name, client_phone, client_id, client_cpf')
+        .select('id, client_name, client_phone, client_id, client_cpf, status')
         .eq('id', order_id)
         .single()
 
       if (!order) return json({ error: 'OS nao encontrada' }, 404)
+      // Moto ainda na oficina: o cliente fica sabendo que o valor pode mudar
+      servicoEmAndamento = order.status === 'aberta' || order.status === 'em_andamento'
 
       clientName = order.client_name || 'Cliente'
       clientPhone = order.client_phone || ''
@@ -183,6 +188,7 @@ Deno.serve(async (req) => {
     // pagamento registra na OS/nota só a parte dela)
     let valorCobrado = parseFloat(pending.toFixed(2))
     let descricao = `Nota #${order_id.slice(0, 8)} - ${settings?.company_name || 'Loja'}`
+    if (servicoEmAndamento) descricao += ` · ${AVISO_SERVICO_EM_ANDAMENTO}`
     if (repassar_juros && billing_type === 'CREDIT_CARD' && installment_count > 1) {
       const pct = acrescimoParcela(settings?.asaas_acrescimo_parcelas, installment_count)
       if (pct == null) return json({ error: `Configure o acréscimo de ${installment_count}x em Configurações > Cobrança online.` }, 400)
