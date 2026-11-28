@@ -76,6 +76,7 @@ import {
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useVehicleLabel } from '@/hooks/useVehicleLabel';
 import { AvisoFiadoCliente } from '@/components/fiado/AvisoFiadoCliente';
+import { acrescimoParcela, valorComJuros } from '../../supabase/functions/_shared/jurosParcelamento';
 
 interface OrderDetailsProps {
   order: ServiceOrder;
@@ -323,6 +324,10 @@ export function OrderDetails({
   const { canAccess: canAccessPlano } = usePlanFeatures();
   // Cartão parcelado no crédito: vai junto na observação do pagamento ("crédito 3x")
   const [parcelasCartao, setParcelasCartao] = useState(1);
+  // Link do Asaas no cartão parcelado: repassar ao cliente os juros (acréscimo da tabela da loja)
+  const [repassarJuros, setRepassarJuros] = useState(false);
+  const tabelaJuros = (storeSettings as { asaas_acrescimo_parcelas?: Record<string, number> } | null)?.asaas_acrescimo_parcelas ?? null;
+  const temTabelaJuros = !!tabelaJuros && Object.keys(tabelaJuros).length > 0;
   const [paymentForm, setPaymentForm] = useState<{ amount: string; discount_amount: string; method: PaymentMethod; notes: string; finalized_by_staff_id: string }>(() => ({
     amount: '',
     discount_amount: '',
@@ -545,6 +550,7 @@ export function OrderDetails({
           due_days: 3,
           installment_count: installments,
           amount: chargeAmount,
+          repassar_juros: repassarJuros && billingType === 'CREDIT_CARD' && installments > 1,
           ...(cpfToUse.length === 11 ? { client_cpf: cpfToUse } : {}),
         },
       });
@@ -2281,10 +2287,18 @@ const renderDeliverySection = () => {
                         disabled={asaasLoading}
                       >
                         <option value={1}>Crédito à vista</option>
-                        {[2,3,4,5,6,7,8,9,10,11,12].filter(n => (pending / n) >= 5).map(n => (
-                          <option key={n} value={n}>{n}x de R$ {(pending / n).toFixed(2)}</option>
-                        ))}
+                        {[2,3,4,5,6,7,8,9,10,11,12].filter(n => (pending / n) >= 5).map(n => {
+                          const pct = repassarJuros ? acrescimoParcela(tabelaJuros, n) : null;
+                          const total = pct != null ? valorComJuros(pending, pct) : pending;
+                          return <option key={n} value={n}>{n}x de R$ {(total / n).toFixed(2)}{pct != null ? ` (total R$ ${total.toFixed(2)}, +${pct}%)` : ''}</option>;
+                        })}
                       </select>
+                      {temTabelaJuros && (
+                        <label className="flex items-center gap-1.5 text-xs whitespace-nowrap" title="Soma o acréscimo da tabela da loja (Configurações > Cobrança online)">
+                          <input type="checkbox" className="h-4 w-4" checked={repassarJuros} onChange={e => setRepassarJuros(e.target.checked)} />
+                          Repassar juros
+                        </label>
+                      )}
                       <Button type="button" className="h-9 gap-1.5" disabled={asaasLoading || !paymentForm.finalized_by_staff_id} onClick={() => handleCobrarAsaas('CREDIT_CARD', asaasInstallments)}>
                         {asaasLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link className="h-4 w-4" />} Cobrar
                       </Button>

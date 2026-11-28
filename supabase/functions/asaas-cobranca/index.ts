@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -88,6 +89,8 @@ Deno.serve(async (req) => {
     const billing_type: string = body.billing_type ?? 'UNDEFINED'
     const due_days: number = body.due_days ?? 3
     const installment_count: number = body.installment_count ?? 1
+    // Repassar ao cliente os juros do parcelamento (só cartão parcelado; % vem da tabela da loja, nunca da tela)
+    const repassar_juros: boolean = body.repassar_juros === true
     const amount_override: number | null = body.amount != null ? Number(body.amount) : null
     const client_name_override: string | null = body.client_name ?? null
     const client_phone_override: string | null = body.client_phone ?? null
@@ -108,7 +111,7 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await supabase
       .from('store_settings')
-      .select('asaas_api_key, company_name')
+      .select('asaas_api_key, company_name, asaas_acrescimo_parcelas')
       .eq('id', loja)
       .maybeSingle()
 
@@ -176,12 +179,23 @@ Deno.serve(async (req) => {
     dueDate.setDate(dueDate.getDate() + due_days)
     const dueDateStr = dueDate.toISOString().split('T')[0]
 
+    // Juros repassados: soma o acréscimo da loja e marca o valor-base na descrição (o aviso de
+    // pagamento registra na OS/nota só a parte dela)
+    let valorCobrado = parseFloat(pending.toFixed(2))
+    let descricao = `Nota #${order_id.slice(0, 8)} - ${settings?.company_name || 'Loja'}`
+    if (repassar_juros && billing_type === 'CREDIT_CARD' && installment_count > 1) {
+      const pct = acrescimoParcela(settings?.asaas_acrescimo_parcelas, installment_count)
+      if (pct == null) return json({ error: `Configure o acréscimo de ${installment_count}x em Configurações > Cobrança online.` }, 400)
+      valorCobrado = valorComJuros(pending, pct)
+      descricao = `${descricao} · ${marcaJuros(pending, valorCobrado)}`
+    }
+
     const chargePayload: Record<string, unknown> = {
       customer: customerId,
       billingType: billing_type,
-      value: parseFloat(pending.toFixed(2)),
+      value: valorCobrado,
       dueDate: dueDateStr,
-      description: `Nota #${order_id.slice(0, 8)} - ${settings?.company_name || 'Loja'}`,
+      description: descricao,
       externalReference: order_id,
       postalService: false,
       sendPaymentByPostalService: false,
@@ -189,7 +203,7 @@ Deno.serve(async (req) => {
 
     if (billing_type === 'CREDIT_CARD' && installment_count > 1) {
       chargePayload.installmentCount = installment_count
-      chargePayload.installmentValue = parseFloat((pending / installment_count).toFixed(2))
+      chargePayload.installmentValue = parseFloat((valorCobrado / installment_count).toFixed(2))
     }
 
     const charge = await asaasRequest(apiKey, 'POST', '/payments', chargePayload)

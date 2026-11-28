@@ -2,6 +2,7 @@ import { confirmar } from '@/components/v2/Confirmacao';
 import { BuscaCliente } from '@/components/v2/BuscaCliente';
 import { matchesSearch } from '@/lib/textSearch';
 import { produtoPeloCodigo } from '@/lib/codigoBarras';
+import { acrescimoParcela, valorComJuros } from '../../supabase/functions/_shared/jurosParcelamento';
 import { AvisoFiadoCliente } from '@/components/fiado/AvisoFiadoCliente';
 import { useTipoDoCliente, useTiposCliente } from '@/hooks/useTiposCliente';
 import { useSituacaoCaixa, textoTravaCaixa } from '@/hooks/useCaixaFechado';
@@ -132,6 +133,10 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
   const [asaasResult, setAsaasResult] = useState<null | { invoice_url?: string; bank_slip_url?: string; value?: number }>(null);
   const [asaasCopied, setAsaasCopied] = useState(false);
   const [asaasInstallments, setAsaasInstallments] = useState(1);
+  // Link do Asaas no cartão parcelado: repassar ao cliente os juros (acréscimo da tabela da loja)
+  const [repassarJuros, setRepassarJuros] = useState(false);
+  const tabelaJuros = (storeSettings as { asaas_acrescimo_parcelas?: Record<string, number> } | null)?.asaas_acrescimo_parcelas ?? null;
+  const temTabelaJuros = !!tabelaJuros && Object.keys(tabelaJuros).length > 0;
   const [asaasAmount, setAsaasAmount] = useState<string>('');
   const [asaasShowInstallments, setAsaasShowInstallments] = useState(false);
 
@@ -320,6 +325,7 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
         billing_type: billingType,
         installment_count: asaasInstallments,
         amount: chargeAmount,
+        repassar_juros: repassarJuros && billingType === 'CREDIT_CARD' && asaasInstallments > 1,
         client_name: editClientName || undefined,
         client_phone: editClientPhone || undefined,
         client_cpf: editClientCpf || undefined,
@@ -1481,10 +1487,18 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
                           className="flex-1 h-9 rounded-md border border-input bg-background px-3 text-sm"
                         >
                           <option value={1}>Crédito à vista</option>
-                          {[2,3,4,5,6,7,8,9,10,11,12].filter(n => (total / n) >= 5).map(n => (
-                            <option key={n} value={n}>{n}x de R$ {(total / n).toFixed(2)}</option>
-                          ))}
+                          {[2,3,4,5,6,7,8,9,10,11,12].filter(n => (total / n) >= 5).map(n => {
+                            const pct = repassarJuros ? acrescimoParcela(tabelaJuros, n) : null;
+                            const comJuros = pct != null ? valorComJuros(total, pct) : total;
+                            return <option key={n} value={n}>{n}x de R$ {(comJuros / n).toFixed(2)}{pct != null ? ` (total R$ ${comJuros.toFixed(2)}, +${pct}%)` : ''}</option>;
+                          })}
                         </select>
+                        {temTabelaJuros && (
+                          <label className="flex items-center gap-1.5 text-xs whitespace-nowrap" title="Soma o acréscimo da tabela da loja (Configurações > Cobrança online)">
+                            <input type="checkbox" className="h-4 w-4" checked={repassarJuros} onChange={e => setRepassarJuros(e.target.checked)} />
+                            Repassar juros
+                          </label>
+                        )}
                         <Button
                           type="button"
                           disabled={asaasLoading || !canAct}

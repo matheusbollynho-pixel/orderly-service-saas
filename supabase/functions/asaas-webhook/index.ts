@@ -1,4 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { parteDaVenda } from '../_shared/jurosParcelamento.ts'
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -613,10 +614,12 @@ Deno.serve(async (req) => {
 
     // ── Pagamento interno (OS / Balcão / Fiado) ─────────────────────────────
     const orderId = externalRef
+    // Juros do parcelamento repassados ao cliente: na OS/nota entra só a parte dela (o acréscimo cobre a taxa)
+    const valorVenda = parteDaVenda(valor, payment?.description as string | null)
 
     if (isFiado) {
       const fiadoId = orderId.replace('fiado-', '')
-      const result = await finalizarFiado(fiadoId, valor, metodo, asaasPaymentId)
+      const result = await finalizarFiado(fiadoId, valorVenda, metodo, asaasPaymentId)
       return json(result)
     }
 
@@ -628,7 +631,7 @@ Deno.serve(async (req) => {
       .maybeSingle()
 
     if (os) {
-      const result = await finalizarOS(orderId, valor, metodo, asaasPaymentId)
+      const result = await finalizarOS(orderId, valorVenda, metodo, asaasPaymentId)
       return json(result)
     }
 
@@ -640,7 +643,7 @@ Deno.serve(async (req) => {
       .maybeSingle()
 
     if (balcao) {
-      const result = await finalizarBalcao(orderId, valor, metodo, asaasPaymentId)
+      const result = await finalizarBalcao(orderId, valorVenda, metodo, asaasPaymentId)
       return json(result)
     }
 

@@ -18,6 +18,7 @@ import { Tags, ReceiptText } from 'lucide-react';
 import { ConfigFiscal } from '@/components/fiscal/ConfigFiscal';
 import { AVISO_LOJISTA_PADRAO, VARIAVEIS_AVISO_LOJISTA, montarAvisoLojista } from '../../supabase/functions/_shared/avisoLojista';
 import { toast } from 'sonner';
+import { TabelaJurosParcelas } from '@/components/cobranca/TabelaJurosParcelas';
 
 type MessageKey = 'whatsapp_confirmation_template' | 'whatsapp_satisfaction_template' | 'whatsapp_birthday_template' | 'whatsapp_balcao_followup_template' | 'whatsapp_lojista_aviso_template';
 
@@ -654,6 +655,7 @@ export default function ConfigToolsPage() {
               {saving ? 'Salvando...' : 'Salvar chave'}
             </Button>
           </div>
+          <TabelaJurosParcelas />
         </TabsContent>
 
         {/* ABA NOTA FISCAL (só com o módulo fiscal ligado) */}
