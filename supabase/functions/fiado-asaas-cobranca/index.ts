@@ -1,9 +1,10 @@
 /**
  * fiado-asaas-cobranca
- * Cria uma cobrança Asaas (PIX ou Boleto) para um fiado,
+ * Cria uma cobrança Asaas (PIX, Boleto ou Cartão, à vista ou parcelado) para um fiado,
  * armazena o payment_id e invoice_url na tabela fiados.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
 
 const sb = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -85,6 +86,10 @@ Deno.serve(async (req) => {
 
     const body = await req.json()
     const { fiado_id, billing_type = 'PIX' } = body
+    if (!['PIX', 'BOLETO', 'CREDIT_CARD'].includes(billing_type)) return json({ error: 'Forma de cobrança inválida' }, 400)
+    const installment_count = Math.min(Math.max(Math.trunc(Number(body.installment_count) || 1), 1), 12)
+    // Repassar ao cliente os juros do parcelamento (só cartão parcelado; % vem da tabela da loja, nunca da tela)
+    const repassar_juros = body.repassar_juros === true
 
     if (!fiado_id) return json({ error: 'fiado_id obrigatório' }, 400)
 
@@ -98,7 +103,7 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await sb
       .from('store_settings')
-      .select('asaas_api_key, company_name')
+      .select('asaas_api_key, company_name, asaas_acrescimo_parcelas')
       .eq('id', fiado.store_id)
       .maybeSingle()
 
@@ -124,16 +129,35 @@ Deno.serve(async (req) => {
       ? fiado.due_date
       : new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0]
 
-    const charge = await asaasRequest(apiKey, 'POST', '/payments', {
+    const parcelas = billing_type === 'CREDIT_CARD' ? installment_count : 1
+    if (parcelas > 1 && balance / parcelas < 5) return json({ error: 'Cada parcela precisa ser de pelo menos R$ 5,00.' }, 400)
+
+    // Juros repassados: soma o acréscimo da loja e marca o valor-base na descrição (o aviso de
+    // pagamento registra no fiado só a parte dele)
+    let valorCobrado = parseFloat(balance.toFixed(2))
+    let descricao = `Fiado ${fiado.client_name} - ${settings?.company_name || 'Loja'}`
+    if (repassar_juros && parcelas > 1) {
+      const pct = acrescimoParcela(settings?.asaas_acrescimo_parcelas, parcelas)
+      if (pct == null) return json({ error: `Configure o acréscimo de ${parcelas}x em Configurações > Cobrança online.` }, 400)
+      valorCobrado = valorComJuros(balance, pct)
+      descricao = `${descricao} · ${marcaJuros(balance, valorCobrado)}`
+    }
+
+    const payload: Record<string, unknown> = {
       customer: customerId,
       billingType: billing_type,
-      value: parseFloat(balance.toFixed(2)),
+      value: valorCobrado,
       dueDate,
-      description: `Fiado ${fiado.client_name} - ${settings?.company_name || 'Loja'}`,
+      description: descricao,
       externalReference: `fiado-${fiado.id}`,
       postalService: false,
       sendPaymentByPostalService: false,
-    })
+    }
+    if (parcelas > 1) {
+      payload.installmentCount = parcelas
+      payload.installmentValue = parseFloat((valorCobrado / parcelas).toFixed(2))
+    }
+    const charge = await asaasRequest(apiKey, 'POST', '/payments', payload)
 
     await sb.from('fiados').update({
       asaas_payment_id: charge.id,
@@ -146,7 +170,8 @@ Deno.serve(async (req) => {
       charge_id: charge.id,
       invoice_url: charge.invoiceUrl,
       bank_slip_url: charge.bankSlipUrl || null,
-      value: charge.value,
+      value: valorCobrado,
+      parcelas,
       due_date: charge.dueDate,
       status: charge.status,
       billing_type,

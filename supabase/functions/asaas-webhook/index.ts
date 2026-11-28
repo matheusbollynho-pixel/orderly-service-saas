@@ -536,7 +536,8 @@ async function finalizarFiado(fiadoId: string, valor: number, metodo: string, as
 
   const newAmountPaid = (fiado.amount_paid || 0) + valor
   const totalOwed = (fiado.original_amount || 0) + (fiado.interest_accrued || 0)
-  const newStatus = newAmountPaid >= totalOwed ? 'pago' : 'parcial'
+  // Tolerância de centavos: parcelas com juros repassados somam a parte do fiado com arredondamento
+  const newStatus = newAmountPaid >= totalOwed - 0.05 ? 'pago' : 'parcial'
 
   await supabase.from('fiados').update({
     amount_paid: newAmountPaid,

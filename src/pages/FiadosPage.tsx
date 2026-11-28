@@ -5,6 +5,8 @@ import { useFiados, Fiado, FiadoItem, CreateFiadoInput } from '@/hooks/useFiados
 import { useTeamMembers } from '@/hooks/useTeamMembers';
 import { useInventory } from '@/hooks/useInventory';
 import { sendWhatsAppText } from '@/lib/whatsappService';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { acrescimoParcela, valorComJuros } from '../../supabase/functions/_shared/jurosParcelamento';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -34,6 +36,7 @@ import {
   Link,
   CalendarClock,
   MoreVertical,
+  CreditCard,
 } from 'lucide-react';
 import { format, differenceInDays, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -146,12 +149,22 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
   // Asaas
   const [asaasLoadingId, setAsaasLoadingId] = useState<string | null>(null);
 
-  const handleAsaasCharge = async (fiado: Fiado, billing_type: 'PIX' | 'BOLETO') => {
+  // Cartão pelo link: parcelas + repassar juros (acréscimo da tabela da loja, em Configurações > Cobrança online)
+  const { settings: storeSettings } = useStoreSettings();
+  const tabelaJuros = (storeSettings as { asaas_acrescimo_parcelas?: Record<string, number> } | null)?.asaas_acrescimo_parcelas ?? null;
+  const temTabelaJuros = !!tabelaJuros && Object.keys(tabelaJuros).length > 0;
+  const [cartaoFiado, setCartaoFiado] = useState<Fiado | null>(null);
+  const [cartaoParcelas, setCartaoParcelas] = useState(1);
+  const [cartaoJuros, setCartaoJuros] = useState(false);
+
+  const handleAsaasCharge = async (fiado: Fiado, billing_type: 'PIX' | 'BOLETO' | 'CREDIT_CARD', cartao?: { parcelas: number; repassarJuros: boolean }) => {
     setAsaasLoadingId(fiado.id);
-    const result = await createAsaasCharge(fiado.id, billing_type);
+    const result = await createAsaasCharge(fiado.id, billing_type, cartao);
     setAsaasLoadingId(null);
     if (result?.invoice_url && fiado.client_phone) {
-      const typeLabel = billing_type === 'PIX' ? 'PIX' : 'Boleto';
+      const parcelas = result.parcelas ?? 1;
+      const typeLabel = billing_type === 'PIX' ? 'PIX' : billing_type === 'BOLETO' ? 'Boleto'
+        : parcelas > 1 ? `cartão em ${parcelas}x de R$ ${(result.value / parcelas).toFixed(2)}` : 'cartão';
       const msg = `Olá ${fiado.client_name.split(' ')[0]}! 👋\n\nSegue o link para pagamento do seu débito de *R$ ${result.value.toFixed(2)}* via *${typeLabel}*:\n\n${result.invoice_url}\n\nQualquer dúvida, estamos à disposição! 😊`;
       await sendWhatsAppText({ phone: fiado.client_phone, text: msg }).catch(() => null);
     }
@@ -562,6 +575,12 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
                           >
                             <DollarSign className="h-3.5 w-3.5 mr-2" /> Boleto
                           </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={(fiado.client_cpf || '').replace(/\D/g, '').length !== 11}
+                            onClick={() => { setCartaoParcelas(1); setCartaoJuros(false); setCartaoFiado(fiado); }}
+                          >
+                            <CreditCard className="h-3.5 w-3.5 mr-2" /> Cartão de crédito
+                          </DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
@@ -958,6 +977,53 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
       </Dialog>
 
       {/* ── Delete Confirm ──────────────────────────────────────── */}
+      {/* Cobrar no cartão pelo link: parcelas e repassar juros */}
+      <Dialog open={!!cartaoFiado} onOpenChange={open => !open && setCartaoFiado(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader><DialogTitle>Cobrar no cartão</DialogTitle></DialogHeader>
+          {cartaoFiado && (() => {
+            const saldo = calcBalance(cartaoFiado);
+            const pct = cartaoJuros && cartaoParcelas > 1 ? acrescimoParcela(tabelaJuros, cartaoParcelas) : null;
+            const total = pct != null ? valorComJuros(saldo, pct) : saldo;
+            return (
+              <div className="space-y-3">
+                <p className="text-sm text-muted-foreground">{cartaoFiado.client_name} · deve R$ {saldo.toFixed(2)}</p>
+                <select value={cartaoParcelas} onChange={e => setCartaoParcelas(Number(e.target.value))}
+                  className="w-full h-9 rounded-md border border-input bg-background px-2 text-sm">
+                  <option value={1}>Crédito à vista · R$ {saldo.toFixed(2)}</option>
+                  {[2,3,4,5,6,7,8,9,10,11,12].filter(n => saldo / n >= 5).map(n => {
+                    const p = cartaoJuros ? acrescimoParcela(tabelaJuros, n) : null;
+                    const t = p != null ? valorComJuros(saldo, p) : saldo;
+                    return <option key={n} value={n}>{n}x de R$ {(t / n).toFixed(2)}{p != null ? ` (total R$ ${t.toFixed(2)}, +${p}%)` : ''}</option>;
+                  })}
+                </select>
+                {temTabelaJuros && (
+                  <label className="flex items-center gap-2 text-sm" title="Soma o acréscimo da tabela da loja (Configurações > Cobrança online)">
+                    <input type="checkbox" className="h-4 w-4" checked={cartaoJuros} onChange={e => setCartaoJuros(e.target.checked)} />
+                    Repassar juros ao cliente
+                  </label>
+                )}
+                {cartaoJuros && cartaoParcelas > 1 && pct == null && (
+                  <p className="text-xs text-amber-600">Sem acréscimo configurado para {cartaoParcelas}x. Preencha em Configurações › Cobrança online.</p>
+                )}
+                <p className="text-sm">Cliente paga: <b>R$ {total.toFixed(2)}</b>{pct != null && <span className="text-muted-foreground"> · no fiado entra R$ {saldo.toFixed(2)}</span>}</p>
+              </div>
+            );
+          })()}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCartaoFiado(null)}>Cancelar</Button>
+            <Button
+              disabled={!cartaoFiado || asaasLoadingId === cartaoFiado?.id || (cartaoJuros && cartaoParcelas > 1 && acrescimoParcela(tabelaJuros, cartaoParcelas) == null)}
+              onClick={async () => {
+                const f = cartaoFiado!;
+                setCartaoFiado(null);
+                await handleAsaasCharge(f, 'CREDIT_CARD', { parcelas: cartaoParcelas, repassarJuros: cartaoJuros });
+              }}
+            >Gerar link e enviar</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!deleteConfirmId} onOpenChange={open => !open && setDeleteConfirmId(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>

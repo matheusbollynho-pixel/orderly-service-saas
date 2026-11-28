@@ -284,9 +284,18 @@ export function useFiados() {
     await load();
   };
 
-  const createAsaasCharge = async (fiado_id: string, billing_type: 'PIX' | 'BOLETO') => {
+  const createAsaasCharge = async (
+    fiado_id: string,
+    billing_type: 'PIX' | 'BOLETO' | 'CREDIT_CARD',
+    cartao?: { parcelas: number; repassarJuros: boolean },
+  ) => {
     const { data, error } = await supabase.functions.invoke('fiado-asaas-cobranca', {
-      body: { fiado_id, billing_type },
+      body: {
+        fiado_id, billing_type,
+        ...(billing_type === 'CREDIT_CARD' && cartao
+          ? { installment_count: cartao.parcelas, repassar_juros: cartao.repassarJuros && cartao.parcelas > 1 }
+          : {}),
+      },
     });
 
     if (error) {
@@ -301,9 +310,9 @@ export function useFiados() {
       return null;
     }
 
-    toast.success(`Cobrança ${billing_type} gerada!`);
+    toast.success(`Cobrança ${billing_type === 'CREDIT_CARD' ? 'no cartão' : billing_type} gerada!`);
     await load();
-    return data as { invoice_url: string; bank_slip_url?: string; value: number; due_date: string; charge_id: string };
+    return data as { invoice_url: string; bank_slip_url?: string; value: number; parcelas?: number; due_date: string; charge_id: string };
   };
 
   return { fiados, loading, createFiado, addPayment, updateStatus, deleteFiado, sendReminder, createAsaasCharge, reload: load };
