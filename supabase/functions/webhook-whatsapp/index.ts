@@ -5,6 +5,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { lojaDoWebhook } from '../_shared/lojaDoWebhook.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -234,37 +235,34 @@ Deno.serve(async (req) => {
     // Prioridade 1: ?store_id= na própria URL do webhook (configurado por loja
     // na UazAPI) — nunca é ambíguo. Prioridade 2: heurística por BaseUrl (legado).
     const storeIdFromQuery = new URL(req.url).searchParams.get('store_id') || undefined;
-    const resolvedStoreId = storeIdFromQuery || await resolveStoreIdFromBaseUrl(body.BaseUrl as string | undefined);
+    let resolvedStoreId = storeIdFromQuery || await resolveStoreIdFromBaseUrl(body.BaseUrl as string | undefined);
 
     // Autenticidade do webhook: a UazAPI manda o token da instância no corpo
     // (campo "token"; a doc dela manda validar isso no backend). Sem token
     // válido = recusa, antes de qualquer processamento/IA/envio.
-    // Aceita: token da loja resolvida, token global (env) ou token de qualquer
-    // loja cadastrada (instância legítima com roteamento ainda por BaseUrl).
+    // Aceita: token da loja resolvida; token de outra loja = a mensagem vai pra DONA do token;
+    // token global (env) só se nenhuma loja tiver ele cadastrado.
     // Fase 1 (17/11) confirmou com mensagens reais: webhook-auth=ok.
     {
-      const tokenRecebido = typeof body.token === 'string' ? body.token : '';
-      let webhookAuth = 'sem-token';
-      if (tokenRecebido) {
-        const tokenGlobal = Deno.env.get('UAZAPI_INSTANCE_TOKEN') || '';
-        const { data: lojaTk } = await supabaseAdmin
-          .from('store_settings')
-          .select('whatsapp_instance_token')
-          .eq('id', resolvedStoreId)
-          .maybeSingle();
-        if (tokenRecebido === lojaTk?.whatsapp_instance_token || (tokenGlobal && tokenRecebido === tokenGlobal)) {
-          webhookAuth = 'ok';
-        } else {
-          const { data: outra } = await supabaseAdmin
-            .from('store_settings')
-            .select('id')
-            .eq('whatsapp_instance_token', tokenRecebido)
-            .limit(1);
-          webhookAuth = outra && outra.length ? 'ok-outra-loja' : 'token-diferente';
-        }
+      const decisao = await lojaDoWebhook({
+        tokenRecebido: typeof body.token === 'string' ? body.token : '',
+        lojaDoEndereco: resolvedStoreId,
+        tokenGlobal: Deno.env.get('UAZAPI_INSTANCE_TOKEN') || '',
+        tokenDaLoja: async (id) => {
+          const { data } = await supabaseAdmin.from('store_settings').select('whatsapp_instance_token').eq('id', id).maybeSingle();
+          return (data?.whatsapp_instance_token as string | null) ?? null;
+        },
+        lojasComToken: async (tk) => {
+          const { data } = await supabaseAdmin.from('store_settings').select('id').eq('whatsapp_instance_token', tk).limit(2);
+          return (data ?? []).map((d) => d.id as string);
+        },
+      });
+      if (decisao.auth === 'ok-dona-do-token') {
+        console.warn(`⚠️ webhook com loja ${resolvedStoreId} no endereço mas token da loja ${decisao.lojaId} — usando a dona do token`);
       }
-      console.log(`🔐 webhook-auth=${webhookAuth} store=${resolvedStoreId} origem=${storeIdFromQuery ? 'query' : 'baseurl'}`);
-      if (webhookAuth !== 'ok' && webhookAuth !== 'ok-outra-loja') {
+      resolvedStoreId = decisao.lojaId;
+      console.log(`🔐 webhook-auth=${decisao.auth} store=${resolvedStoreId} origem=${storeIdFromQuery ? 'query' : 'baseurl'}`);
+      if (!decisao.aceito) {
         return new Response(JSON.stringify({ error: 'unauthorized' }), {
           status: 401,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
