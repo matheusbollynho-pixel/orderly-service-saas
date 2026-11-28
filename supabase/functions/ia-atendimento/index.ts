@@ -44,6 +44,7 @@ import {
 } from '../_shared/database.ts';
 import { sendWhatsAppText, sendWhatsAppLocation, normalizeBrPhone, type StoreWhatsAppConfig } from '../_shared/whatsapp.ts';
 import { logAiUsage, checkAiBudget } from '../_shared/aiUsage.ts';
+import { pareceMensagemAutomatica, repeticaoDeRobo } from '../_shared/mensagemRobo.ts';
 
 // ============================================================
 // CONFIGURAÇÕES
@@ -1013,10 +1014,14 @@ Deno.serve(async (req) => {
     // message, aviso de "não monitorado", etc.) — nunca responder,
     // pra não emplacar conversa com quem não vai ler de verdade
     // ----------------------------------------------------------
-    const PADRAO_MSG_AUTOMATICA = /mensagem\s+autom[aá]tica|resposta\s+autom[aá]tica|n[aã]o\s+responda\s+(a\s+)?(esta|essa)\s+mensagem|n[uú]mero\s+n[aã]o\s+monitorado|fora\s+do\s+hor[aá]rio\s+de\s+atendimento|this\s+is\s+an\s+automated\s+(message|reply)|automated\s+reply|away\s+message/i;
-    if (PADRAO_MSG_AUTOMATICA.test(text)) {
+    if (pareceMensagemAutomatica(text)) {
       console.log('🤖 Mensagem automática de outro sistema detectada — ignorando:', text.slice(0, 80));
       return new Response(JSON.stringify({ ok: true, ignored: 'auto_message_pattern' }), { status: 200 });
+    }
+    // O mesmo texto longo chegando de novo, igualzinho: é robô de outra empresa respondendo o Max
+    if (repeticaoDeRobo(text, ctx.history)) {
+      console.log('🤖 Mesma mensagem repetida (robô) — ignorando:', text.slice(0, 80));
+      return new Response(JSON.stringify({ ok: true, ignored: 'mensagem_repetida' }), { status: 200 });
     }
 
     // ----------------------------------------------------------
