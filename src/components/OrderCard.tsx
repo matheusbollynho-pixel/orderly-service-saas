@@ -1,6 +1,7 @@
 import { ServiceOrder } from '@/types/service-order';
 import { ETAPAS, etapaDe } from '@/lib/etapaOS';
 import { cn } from '@/lib/utils';
+import { SeloPago } from '@/components/oficina/SeloPago';
 import { Card, CardContent } from '@/components/ui/card';
 import { MapPin, Phone, Wrench, ChevronRight, Calendar } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
@@ -38,6 +39,7 @@ export function OrderCard({ order, onClick }: OrderCardProps) {
               <span className={cn('shrink-0 text-[10px] font-semibold uppercase tracking-[0.08em] px-2 py-0.5 rounded-full border', ETAPAS[etapaDe(order)].fundo, ETAPAS[etapaDe(order)].cor)}>
                 {ETAPAS[etapaDe(order)].nome}
               </span>
+              <SeloPago os={order} />
               {isExpress && (
                 <span className="text-[9px] font-semibold uppercase tracking-[0.12em] px-2 py-0.5 rounded-full bg-[#C1272D]/20 text-[#C1272D] border border-[#C1272D]/40">
                   Express

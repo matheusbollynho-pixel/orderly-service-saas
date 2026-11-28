@@ -455,7 +455,7 @@ async function finalizarBalcao(orderId: string, valor: number, metodo: string, a
 async function finalizarOS(orderId: string, valor: number, metodo: string, asaasPaymentId: string) {
   const { data: order, error: fetchErr } = await supabase
     .from('service_orders')
-    .select('id, status, client_name, equipment, store_id')
+    .select('id, status, client_name, equipment, store_id, problem_description')
     .eq('id', orderId)
     .maybeSingle()
 
@@ -495,14 +495,17 @@ async function finalizarOS(orderId: string, valor: number, metodo: string, asaas
   const totalOS = (materials || []).reduce((s, m) => s + ((m.valor || 0) * (parseFloat(m.quantidade) || 0)), 0)
   const totalPaid = (payments || []).reduce((s, p) => s + (p.amount || 0) + (p.discount_amount || 0), 0)
 
-  if (totalPaid >= totalOS - 0.01 && totalOS > 0 && order.status !== 'concluida_entregue') {
+  // Decisão 3 da v2: quitar só vira Entregue se a moto já está Pronta (concluida) ou se é Express.
+  // Em serviço continua na oficina (a tela mostra o selo "Pago").
+  const express = String(order.problem_description || '').toLowerCase().includes('cadastro express')
+  if (totalPaid >= totalOS - 0.01 && totalOS > 0 && order.status !== 'concluida_entregue' && (order.status === 'concluida' || express)) {
     await supabase.from('service_orders')
       .update({ status: 'concluida_entregue', exit_date: new Date().toISOString() })
       .eq('id', orderId)
     return { ok: true, order_id: orderId, amount: valor, method: metodo, status: 'concluida_entregue' }
   }
 
-  return { ok: true, order_id: orderId, amount: valor, method: metodo, status: 'parcial' }
+  return { ok: true, order_id: orderId, amount: valor, method: metodo, status: totalPaid >= totalOS - 0.01 && totalOS > 0 ? 'pago_na_oficina' : 'parcial' }
 }
 
 // ── Fiado ───────────────────────────────────────────────────────────────────

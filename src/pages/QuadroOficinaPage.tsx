@@ -12,6 +12,7 @@ import { useMechanics } from '@/hooks/useMechanics';
 import { useOficinaAtivas } from '@/hooks/useOficina';
 import { ETAPAS, acoesDa, etapaDe, type Etapa } from '@/lib/etapaOS';
 import { useExecutarEtapa } from '@/components/oficina/useExecutarEtapa';
+import { SeloPago } from '@/components/oficina/SeloPago';
 import type { ServiceOrder } from '@/types/service-order';
 
 type Urgencia = 'atrasada' | 'hoje' | 'ok' | 'sem_previsao';
@@ -101,9 +102,12 @@ export default function QuadroOficinaPage({ onSelectOrder, onPronta, filtroInici
                       <h3 className="truncate text-base font-bold leading-tight">{os.client_name}</h3>
                       <p className="truncate text-sm text-muted-foreground">{os.equipment}</p>
                     </button>
-                    <span className={cn('shrink-0 rounded-full border px-2.5 py-1 text-xs font-semibold', ETAPAS[etapa].fundo, ETAPAS[etapa].cor)}>
-                      {ETAPAS[etapa].nome}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <SeloPago os={os} />
+                      <span className={cn('shrink-0 rounded-full border px-2.5 py-1 text-xs font-semibold', ETAPAS[etapa].fundo, ETAPAS[etapa].cor)}>
+                        {ETAPAS[etapa].nome}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">

@@ -79,6 +79,7 @@ import { AvisoFiadoCliente } from '@/components/fiado/AvisoFiadoCliente';
 import { acrescimoParcela, valorComJuros } from '../../supabase/functions/_shared/jurosParcelamento';
 import { ETAPAS, acoesDa, etapaDe, type Etapa } from '@/lib/etapaOS';
 import { useExecutarEtapa } from '@/components/oficina/useExecutarEtapa';
+import { SeloPago } from '@/components/oficina/SeloPago';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
@@ -1261,6 +1262,7 @@ const renderDeliverySection = () => {
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-medium text-foreground whitespace-nowrap">Etapa</span>
               <div className="flex items-center gap-2">
+                <SeloPago os={order} />
                 <span className={cn('rounded-full border px-2.5 py-1 text-xs font-semibold', ETAPAS[etapa].fundo, ETAPAS[etapa].cor)}>
                   {ETAPAS[etapa].nome}
                 </span>

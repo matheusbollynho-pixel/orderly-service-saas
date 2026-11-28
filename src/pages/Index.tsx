@@ -54,6 +54,7 @@ import { Button } from '@/components/ui/button';
 import { Wrench, Search, Settings, Plus, Zap, ShoppingCart, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import { getMaintenanceKeywords, findKeywordInText, rescheduleMaintenanceReminder } from '@/services/maintenanceReminderService';
+import { quitarMarcaEntregue } from '@/lib/etapaOS';
 
 
 
@@ -538,8 +539,9 @@ Retirada: ${retiradaInfo}`;
           const totalPaid = updatedPayments.reduce((acc, p) => acc + (p.amount || 0), 0);
           const totalDiscount = updatedPayments.reduce((acc, p) => acc + (p.discount_amount || 0), 0);
           const totalSettled = totalPaid + totalDiscount;
-          // Se quitado, atualizar status para concluida_entregue
-          if (totalOS > 0 && totalSettled >= totalOS && prev.status !== 'concluida_entregue') {
+          // Quitou: vira Entregue só se a moto já está Pronta ou se é Express (decisão 3 da v2).
+          // Em serviço continua na oficina e ganha o selo "Pago".
+          if (totalOS > 0 && totalSettled >= totalOS && prev.status !== 'concluida_entregue' && quitarMarcaEntregue(prev)) {
             const now = new Date().toISOString();
             updateOrder({
               id: prev.id,
