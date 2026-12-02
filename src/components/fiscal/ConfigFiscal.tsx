@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { fmtCpf } from '@/lib/precoCliente';
 import { CertificadoA1, type EmissorCert } from './CertificadoA1';
 import { AcessoContador } from './AcessoContador';
+import { FORMAS_NOTA_AUTO, formasDaNotaAuto } from '@/lib/fiscal';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -18,7 +19,7 @@ type Fiscal = {
   fiscal_icms_aliquota?: number | null; fiscal_fcp_aliquota?: number | null; fiscal_pis_cofins_cst?: number;
   fiscal_pis_aliquota?: number; fiscal_cofins_aliquota?: number; fiscal_ncm_padrao?: string | null;
   fiscal_cfop_padrao?: string; fiscal_csosn_padrao?: string; fiscal_origem_padrao?: number;
-  fiscal_auto?: 'nao' | 'cartao' | 'todas';
+  fiscal_auto?: 'nao' | 'cartao' | 'todas'; fiscal_auto_formas?: string[] | null;
   fiscal_contador_doc?: string | null;
 };
 
@@ -49,7 +50,7 @@ export function ConfigFiscal() {
   const [cfop, setCfop] = useState('5102');
   const [csosn, setCsosn] = useState('102');
   const [origem, setOrigem] = useState(0);
-  const [auto, setAuto] = useState<'nao' | 'cartao' | 'todas'>('nao');
+  const [auto, setAuto] = useState<string[]>([]);
   const [contador, setContador] = useState('');
 
   useEffect(() => {
@@ -57,7 +58,7 @@ export function ConfigFiscal() {
     setRegime(f.fiscal_regime === 'normal' ? 'normal' : 'simples');
     setIcms(txt(f.fiscal_icms_aliquota)); setFcp(txt(f.fiscal_fcp_aliquota));
     setCstPis(Number(f.fiscal_pis_cofins_cst ?? 4)); setPis(txt(f.fiscal_pis_aliquota ?? 0.65)); setCofins(txt(f.fiscal_cofins_aliquota ?? 3));
-    setNcm(f.fiscal_ncm_padrao ?? ''); setCfop(f.fiscal_cfop_padrao ?? '5102'); setCsosn(f.fiscal_csosn_padrao ?? '102'); setOrigem(Number(f.fiscal_origem_padrao ?? 0)); setAuto(f.fiscal_auto ?? 'nao'); setContador(fmtCpf(f.fiscal_contador_doc ?? ''));
+    setNcm(f.fiscal_ncm_padrao ?? ''); setCfop(f.fiscal_cfop_padrao ?? '5102'); setCsosn(f.fiscal_csosn_padrao ?? '102'); setOrigem(Number(f.fiscal_origem_padrao ?? 0)); setAuto(formasDaNotaAuto(f)); setContador(fmtCpf(f.fiscal_contador_doc ?? ''));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings?.id]);
 
@@ -97,7 +98,7 @@ export function ConfigFiscal() {
       fiscal_cfop_padrao: cfop,
       fiscal_csosn_padrao: csosn,
       fiscal_origem_padrao: origem,
-      fiscal_auto: auto,
+      fiscal_auto_formas: auto,
       ...(contador.trim() || f.fiscal_contador_doc != null ? { fiscal_contador_doc: contador.replace(/\D/g, '') || null } : {}),
     } as Partial<StoreSettings>);
   };
@@ -131,13 +132,20 @@ export function ConfigFiscal() {
 
       <div className="border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">
         <p className="text-sm font-semibold text-neutral-200">Nota automática</p>
-        <label className={rotulo}>Ao finalizar uma venda no balcão, emitir a NFC-e sozinho?</label>
-        <select value={auto} onChange={(e) => setAuto(e.target.value as 'nao' | 'cartao' | 'todas')} className={campo}>
-          <option value="nao">Não — só quando apertar "Emitir nota fiscal"</option>
-          <option value="cartao">Só vendas pagas no cartão</option>
-          <option value="todas">Todas as vendas</option>
-        </select>
-        <p className="text-[11px] text-neutral-500">Fiado e vendas sem cartão continuam podendo emitir pelo botão da venda. Salve no botão "Salvar impostos" abaixo.</p>
+        <label className={rotulo}>Ao finalizar uma venda no balcão, emitir a NFC-e sozinho quando o pagamento for em:</label>
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+          {FORMAS_NOTA_AUTO.map((x) => (
+            <label key={x.v} className="flex items-center gap-2 rounded border border-white/10 px-2 py-1.5 text-sm text-neutral-200 cursor-pointer">
+              <input type="checkbox" className="h-4 w-4 accent-emerald-500" checked={auto.includes(x.v)}
+                onChange={(e) => setAuto((a) => e.target.checked ? [...a, x.v] : a.filter((y) => y !== x.v))} />
+              {x.nome}
+            </label>
+          ))}
+        </div>
+        <p className="text-[11px] text-neutral-500">
+          {auto.length === 0 ? 'Nada marcado: a nota só sai pelo botão "Emitir nota fiscal" na venda, ou em lote em Mais › Notas fiscais.' : 'Venda paga em mais de uma forma: sai nota se qualquer parte for de uma forma marcada.'}
+          {' '}Venda no fiado não emite nota sozinha. Salve no botão "Salvar impostos" abaixo.
+        </p>
       </div>
 
       <div className="border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">

@@ -1,4 +1,4 @@
-import { deveEmitirAuto, diasParaVencer, faixasSeguidas, textoFaixa } from '../lib/fiscal';
+import { deveEmitirAuto, diasParaVencer, formasDaNotaAuto, faixasSeguidas, textoFaixa } from '../lib/fiscal';
 import { describe, expect, it } from 'vitest';
 import { agoraBrasilia, certificadoAtivo, formaSpedy, lerInutilizacao, mensagemErro, motivoNota, montarNfce, statusSpedy } from '../../supabase/functions/_shared/fiscal/spedy';
 
@@ -117,14 +117,26 @@ describe('NFC-e Spedy', () => {
     ])).toEqual({ validade: '2027-01-09T17:55:18', titular: 'MATHEUS:24890547000178', ativo: true });
     expect(certificadoAtivo([])).toBeNull();
   });
-  it('nota automática: só cartão / todas / não', () => {
-    expect(deveEmitirAuto('cartao', ['cartao_credito'])).toBe(true);
-    expect(deveEmitirAuto('cartao', ['dinheiro', 'cartao_debito'])).toBe(true);
-    expect(deveEmitirAuto('cartao', ['pix'])).toBe(false);
-    expect(deveEmitirAuto('cartao', ['fiado'])).toBe(false);
-    expect(deveEmitirAuto('todas', ['pix'])).toBe(true);
-    expect(deveEmitirAuto('nao', ['cartao_credito'])).toBe(false);
+  it('nota automática por forma de pagamento', () => {
+    const cartoes = formasDaNotaAuto({ fiscal_auto: 'cartao' });
+    expect(deveEmitirAuto(cartoes, ['cartao_credito'])).toBe(true);
+    expect(deveEmitirAuto(cartoes, ['dinheiro', 'cartao_debito'])).toBe(true);
+    expect(deveEmitirAuto(cartoes, ['pix'])).toBe(false);
+    expect(deveEmitirAuto(cartoes, ['fiado'])).toBe(false);
+    expect(deveEmitirAuto(formasDaNotaAuto({ fiscal_auto: 'todas' }), ['pix'])).toBe(true);
+    expect(deveEmitirAuto(formasDaNotaAuto({ fiscal_auto: 'nao' }), ['cartao_credito'])).toBe(false);
     expect(deveEmitirAuto(undefined, ['cartao_credito'])).toBe(false);
+    // Lista nova manda mais que a escolha antiga
+    expect(formasDaNotaAuto({ fiscal_auto: 'todas', fiscal_auto_formas: ['pix'] })).toEqual(['pix']);
+    expect(deveEmitirAuto(['pix'], ['pix'])).toBe(true);
+    expect(deveEmitirAuto(['pix'], ['dinheiro'])).toBe(false);
+    expect(deveEmitirAuto(['dinheiro', 'pix'], ['dinheiro', 'cartao_credito'])).toBe(true);
+    expect(deveEmitirAuto(['cartao_debito'], ['cartao_credito'])).toBe(false);
+    // Vendas antigas gravadas como 'cartao' / 'credito' / 'debito'
+    expect(deveEmitirAuto(['cartao_debito'], ['cartao'])).toBe(true);
+    expect(deveEmitirAuto(['cartao_credito'], ['credito'])).toBe(true);
+    expect(deveEmitirAuto(['cartao_debito'], ['debito'])).toBe(true);
+    expect(deveEmitirAuto([], ['dinheiro'])).toBe(false);
   });
   it('motivo: recusa da nota e cancelamento recusado em nota autorizada', () => {
     expect(motivoNota('rejeitada', { code: '462', message: 'CSC', status: 'success' })).toBe('462 - CSC');

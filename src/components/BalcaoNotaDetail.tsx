@@ -7,7 +7,7 @@ import { AvisoFiadoCliente } from '@/components/fiado/AvisoFiadoCliente';
 import { useTipoDoCliente, useTiposCliente } from '@/hooks/useTiposCliente';
 import { useSituacaoCaixa, textoTravaCaixa } from '@/hooks/useCaixaFechado';
 import { NotaFiscalVenda, useNotaDaVenda } from '@/components/fiscal/NotaFiscalVenda';
-import { chamarFiscal, deveEmitirAuto, type FiscalAuto } from '@/lib/fiscal';
+import { chamarFiscal, deveEmitirAuto, formasDaNotaAuto, type FiscalAuto } from '@/lib/fiscal';
 import { motivoCancelamento } from '@/lib/motivoCancelamento';
 import { digitadoParaCliente, economiaUnit, precoParaCliente, regraDoTipo, tipoEmDia, type TipoCliente } from '@/lib/precoCliente';
 import { useState, useRef, useEffect } from 'react';
@@ -601,7 +601,7 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
     await saveTotals(discPct);
     await finalizeOrder(order.id);
     // Nota fiscal automática (Configurações › Nota fiscal). Só depois de finalizar com sucesso.
-    const regra = (storeSettings as { fiscal_auto?: FiscalAuto } | null)?.fiscal_auto;
+    const regra = formasDaNotaAuto(storeSettings as { fiscal_auto?: FiscalAuto; fiscal_auto_formas?: string[] | null } | null);
     const formas = paymentEntries.length ? paymentEntries.map((e) => e.method) : [];
     if (fiscalLigado && deveEmitirAuto(regra, formas)) {
       const cpf = editClientCpf.replace(/\D/g, '');

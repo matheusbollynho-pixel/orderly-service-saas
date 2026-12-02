@@ -88,9 +88,35 @@ export function diasParaVencer(validade: string | null | undefined, hoje = new D
 }
 
 export type FiscalAuto = 'nao' | 'cartao' | 'todas';
-/** A venda finalizada deve gerar NFC-e sozinha? 'cartao' = se alguma parte foi paga no cartão. */
-export function deveEmitirAuto(regra: FiscalAuto | null | undefined, formas: string[]): boolean {
-  if (regra === 'todas') return true;
-  if (regra === 'cartao') return formas.some((f) => /^cart(a|ã)o|credito|debito/i.test(f || ''));
-  return false;
+
+/** Formas de pagamento que a loja pode marcar para a nota automática (fiado não: venda no fiado não fica "finalizada"). */
+export const FORMAS_NOTA_AUTO: { v: string; nome: string }[] = [
+  { v: 'dinheiro', nome: 'Dinheiro' },
+  { v: 'pix', nome: 'Pix' },
+  { v: 'cartao_credito', nome: 'Cartão de crédito' },
+  { v: 'cartao_debito', nome: 'Cartão de débito' },
+  { v: 'transferencia', nome: 'Transferência' },
+];
+
+/** Forma gravada na venda → código da lista acima (vendas antigas têm 'cartao', 'credito', 'debito'). */
+function formaNormal(f: string): string[] {
+  const s = (f || '').toLowerCase();
+  if (/credito|crédito/.test(s)) return ['cartao_credito'];
+  if (/debito|débito/.test(s)) return ['cartao_debito'];
+  if (/^cart(a|ã)o$/.test(s)) return ['cartao_credito', 'cartao_debito'];
+  return [s];
+}
+
+/** Formas marcadas pela loja. Sem a coluna nova (migration não aplicada), traduz a escolha antiga. */
+export function formasDaNotaAuto(settings: { fiscal_auto_formas?: string[] | null; fiscal_auto?: FiscalAuto | null } | null | undefined): string[] {
+  if (Array.isArray(settings?.fiscal_auto_formas)) return settings!.fiscal_auto_formas!;
+  if (settings?.fiscal_auto === 'todas') return FORMAS_NOTA_AUTO.map((x) => x.v);
+  if (settings?.fiscal_auto === 'cartao') return ['cartao_credito', 'cartao_debito'];
+  return [];
+}
+
+/** A venda finalizada deve gerar NFC-e sozinha? Sim se QUALQUER parte do pagamento for de uma forma marcada. */
+export function deveEmitirAuto(marcadas: string[] | null | undefined, formas: string[]): boolean {
+  if (!marcadas?.length) return false;
+  return formas.some((f) => formaNormal(f).some((x) => marcadas.includes(x)));
 }
