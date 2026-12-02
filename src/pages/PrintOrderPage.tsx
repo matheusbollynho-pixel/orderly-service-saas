@@ -299,6 +299,7 @@ export function PrintOrderPage() {
           id: order.id,
           client_name: order.client_name,
           client_phone: order.client_phone,
+          store_id: (order as { store_id?: string }).store_id,
         })
       } catch (error) {
         console.error("Erro ao carregar OS:", error)
@@ -354,6 +355,7 @@ export function PrintOrderPage() {
         phone: cleanPhone,
         base64,
         fileName,
+        store_id: (orderData.store_id as string | undefined) ?? undefined,
         caption: `Olá, ${orderData.client_name}! Sua Ordem de Serviço está pronta. Segue em anexo. Obrigado pela preferência!`,
       })
 

@@ -171,8 +171,10 @@ export async function sendWhatsAppDocument(params: {
   const safeFileName = sanitizeFileName(params.fileName);
   const storeId = params.store_id ?? await resolveCurrentStoreId();
 
-  // Fazer upload para Storage primeiro (necessário para ambos os caminhos)
-  const fileUrl = await uploadBase64PdfToSupabaseStorage(params.base64, safeFileName);
+  if (!storeId) throw new Error('Não identifiquei a loja para enviar o documento. Recarregue a página e tente de novo.');
+
+  // Guarda numa pasta fechada da loja só para o WhatsApp baixar e mandar como anexo
+  const fileUrl = await uploadBase64PdfToSupabaseStorage(params.base64, storeId);
 
   // Envia SÓ como anexo (documento) pela instância da loja. Se falhar, avisa o
   // erro — não cola link de PDF na conversa (link do Storage é temporário e o
@@ -195,76 +197,41 @@ export async function sendWhatsAppDocument(params: {
   return !!res;
 }
 
+/** Bucket privado: um arquivo por envio, na pasta da loja, com nome aleatório. */
+const BUCKET_DOCUMENTOS = 'documentos-whatsapp';
+
 /**
- * Helper: converte PDF em base64 para upload externo (opcional)
- *
- * Observação importante:
- * - A nova Edge Function aceita fileUrl (URL pública). Se você só tem base64,
- *   precisa hospedá-lo em algum lugar público (ex.: Storage do Supabase, S3, outro CDN)
- *   e passar a URL pública para fileUrl.
- *
- * Exemplo rápido: upload para Supabase Storage e retornar a URL pública.
- *
- * Uso:
- * const publicUrl = await uploadBase64PdfToSupabaseStorage(base64, 'mypdf.pdf');
+ * Guarda o PDF (base64) na pasta fechada da loja e devolve um link assinado curto.
+ * O link só serve para o WhatsApp da loja baixar o arquivo na hora e mandar como anexo;
+ * o nome que o cliente vê (ex.: orcamento-0119.pdf) vai separado, no fileName da Edge Function.
  */
-export async function uploadBase64PdfToSupabaseStorage(
-  base64Data: string,
-  fileName: string,
-  bucket = 'public-files' // criar bucket público ou configurar políticas de acesso
-): Promise<string> {
-  // Validação: garantir que recebemos uma string
+export async function uploadBase64PdfToSupabaseStorage(base64Data: string, storeId: string): Promise<string> {
   if (typeof base64Data !== 'string') {
-    console.error('base64Data não é uma string:', typeof base64Data, base64Data);
     throw new Error(`Base64 inválido: esperado string, recebido ${typeof base64Data}`);
   }
-
   if (!base64Data.startsWith('data:')) {
-    // assumir apenas base64 puro sem prefixo data:
     base64Data = `data:application/pdf;base64,${base64Data}`;
   }
 
-  // Remover prefixo para enviar como blob
-  const base64Parts = base64Data.split(',');
-  const mime = base64Parts[0].match(/data:(.*);base64/)?.[1] || 'application/octet-stream';
-  const b64 = base64Parts[1];
-
+  const [cabecalho, b64] = base64Data.split(',');
   if (!b64) throw new Error('Base64 inválido');
+  const mime = cabecalho.match(/data:(.*);base64/)?.[1] || 'application/pdf';
+  const blob = new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: mime });
 
-  const binary = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  const blob = new Blob([binary], { type: mime });
-
-  // Fazer upload via Supabase Storage
   const supabase = getSupabase();
-  const { data, error } = await supabase.storage.from(bucket).upload(fileName, blob, {
-    cacheControl: '3600',
-    upsert: true,
-    contentType: mime,
-  });
-
+  const caminho = `${storeId}/${crypto.randomUUID()}.pdf`;
+  const { error } = await supabase.storage.from(BUCKET_DOCUMENTOS).upload(caminho, blob, { contentType: mime });
   if (error) {
     console.error('Erro ao enviar para storage:', error);
     throw error;
   }
 
-  // Preferir URL assinada (funciona mesmo em bucket privado).
-  // TTL longo (1 ano): o cliente costuma abrir a OS no WhatsApp dias/semanas
-  // depois — com 1h o link expirava e dava InvalidJWT "exp claim check failed".
-  const { data: signedData, error: signedError } = await supabase.storage
-    .from(bucket)
-    .createSignedUrl(data.path, 60 * 60 * 24 * 365); // 1 ano
-
-  if (!signedError && signedData?.signedUrl) {
-    return signedData.signedUrl;
-  }
-
-  // Fallback: URL pública (para bucket público)
-  const { data: publicData } = supabase.storage.from(bucket).getPublicUrl(data.path);
-  const publicURL = publicData?.publicUrl;
-
-  if (!publicURL) throw new Error('Não foi possível obter URL pública do arquivo');
-
-  return publicURL;
+  // 1 dia: o WhatsApp baixa na hora; a folga cobre fila/instabilidade do provedor
+  const { data: assinado, error: erroAssinado } = await supabase.storage
+    .from(BUCKET_DOCUMENTOS)
+    .createSignedUrl(caminho, 60 * 60 * 24);
+  if (erroAssinado || !assinado?.signedUrl) throw erroAssinado ?? new Error('Não consegui gerar o link do documento');
+  return assinado.signedUrl;
 }
 
 export async function sendTestSatisfactionSurvey(): Promise<{ success: boolean; message: string; orderName?: string; phone?: string }> {
