@@ -3,7 +3,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { ConfirmacaoHost } from "@/components/v2/Confirmacao";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ThemeProvider } from "@/hooks/useTheme";
 import Index from "./pages/Index";
@@ -150,6 +150,8 @@ function AuthenticatedApp() {
           <Route path="/pos-venda" element={<AfterSalesPage />} />
           <Route path="/fluxo-caixa" element={<CashFlowPage />} />
           <Route path="/print/:id" element={<PrintOrderPage />} />
+          {/* Entrou pelo endereço /login: depois de logar vai pro início (antes caía no 404) */}
+          <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </StoreGuard>
