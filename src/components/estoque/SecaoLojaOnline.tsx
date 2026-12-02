@@ -4,6 +4,7 @@ import { ImagePlus, Loader2, Plus, Star, X } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
@@ -17,6 +18,8 @@ export interface CamposLojaOnline {
   site_subcategoria_id?: string | null;
   site_descricao?: string | null;
   site_fotos?: string[] | null;
+  site_banner?: boolean;
+  site_banner_chamada?: string | null;
 }
 
 const NENHUMA = '__nenhuma__';
@@ -162,6 +165,24 @@ export function SecaoLojaOnline({ produto, onChange }: { produto: CamposLojaOnli
             )}
           </div>
           <input ref={arquivo} type="file" accept="image/*" multiple className="hidden" onChange={(e) => adicionarFotos(e.target.files)} />
+        </div>
+
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-2.5 space-y-2">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <Switch checked={produto.site_banner === true} onCheckedChange={(v) => onChange('site_banner', v)} />
+            Destaque no banner do topo
+          </label>
+          {produto.site_banner && (
+            <>
+              <Input
+                maxLength={40}
+                value={produto.site_banner_chamada ?? ''}
+                onChange={(e) => onChange('site_banner_chamada', e.target.value)}
+                placeholder="Frase da faixa (opcional) — ex.: OFERTA DA SEMANA"
+              />
+              {!fotos.length && <p className="text-xs text-amber-600">Coloque pelo menos 1 foto — o banner fica sem imagem.</p>}
+            </>
+          )}
         </div>
 
         <div>
