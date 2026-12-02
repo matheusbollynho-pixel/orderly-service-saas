@@ -56,6 +56,8 @@ Deno.serve(async (req) => {
     const is_trial = isSuperAdmin ? Boolean(body.is_trial) : true
     const due_date = isSuperAdmin ? body.due_date : undefined
     const amount = isSuperAdmin ? body.amount : undefined
+    // Tipo de veículo escolhido no cadastro (antes chegava aqui e era descartado)
+    const vehicle_type = ['moto', 'carro', 'ambos'].includes(body.vehicle_type) ? body.vehicle_type : 'moto'
     const whatsapp_instance_url = isSuperAdmin ? body.whatsapp_instance_url : undefined
     const whatsapp_instance_token = isSuperAdmin ? body.whatsapp_instance_token : undefined
 
@@ -91,6 +93,7 @@ Deno.serve(async (req) => {
         whatsapp_instance_url: whatsapp_instance_url || null,
         whatsapp_instance_token: whatsapp_instance_token || null,
         onboarded: false,
+        vehicle_type,
       })
       .select('id')
       .single()

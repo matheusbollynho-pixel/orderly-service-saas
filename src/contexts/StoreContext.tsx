@@ -25,6 +25,8 @@ interface StoreContextValue {
   onboarded: boolean;
   customFeatures: string[] | null;
   colaborador: ColaboradorLogin;
+  /** Fim do onboarding: atualiza a loja na tela sem recarregar (recarregar desloga — a sessão fica só em memória). */
+  concluirOnboarding: (vehicleType: 'moto' | 'carro' | 'ambos') => void;
 }
 
 const StoreContext = createContext<StoreContextValue>({
@@ -38,6 +40,7 @@ const StoreContext = createContext<StoreContextValue>({
   onboarded: true,
   customFeatures: null,
   colaborador: null,
+  concluirOnboarding: () => {},
 });
 
 export function StoreProvider({ user, children }: { user: User | null; children: ReactNode }) {
@@ -130,8 +133,13 @@ export function StoreProvider({ user, children }: { user: User | null; children:
 
   const isOwner = role === 'owner';
 
+  const concluirOnboarding = (tipo: 'moto' | 'carro' | 'ambos') => {
+    setVehicleType(tipo);
+    setOnboarded(true);
+  };
+
   return (
-    <StoreContext.Provider value={{ storeId, plan, loading, role, permissions, isOwner, vehicleType, onboarded, customFeatures, colaborador }}>
+    <StoreContext.Provider value={{ storeId, plan, loading, role, permissions, isOwner, vehicleType, onboarded, customFeatures, colaborador, concluirOnboarding }}>
       {children}
     </StoreContext.Provider>
   );

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { useStore } from '@/contexts/StoreContext';
@@ -12,7 +12,7 @@ const STEPS = ['Tipo de veículo', 'Dados da loja', 'Funcionamento', 'Conclusão
 
 export default function OnboardingPage() {
   const navigate = useNavigate();
-  const { storeId } = useStore();
+  const { storeId, concluirOnboarding } = useStore();
   const [step, setStep] = useState(0);
   const [saving, setSaving] = useState(false);
 
@@ -23,6 +23,23 @@ export default function OnboardingPage() {
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
   const [openingHours, setOpeningHours] = useState('Seg a Sex: 08h às 18h\nSábados: 08h às 12h\nDomingos: Fechado');
   const [paymentMethods, setPaymentMethods] = useState('PIX, Dinheiro, Cartão de crédito/débito');
+
+  // Começa com o que a pessoa já digitou no cadastro (nome e tipo de veículo),
+  // em vez de pedir tudo de novo.
+  useEffect(() => {
+    if (!storeId) return;
+    (supabase as any)
+      .from('store_settings')
+      .select('company_name, store_phone, vehicle_type')
+      .eq('id', storeId)
+      .maybeSingle()
+      .then(({ data }: { data: any }) => {
+        if (!data) return;
+        if (data.company_name) setCompanyName(prev => prev || data.company_name);
+        if (data.store_phone) setStorePhone(prev => prev || data.store_phone);
+        if (['moto', 'carro', 'ambos'].includes(data.vehicle_type)) setVehicleType(data.vehicle_type);
+      });
+  }, [storeId]);
 
   const next = () => setStep(s => Math.min(s + 1, STEPS.length - 1));
   const back = () => setStep(s => Math.max(s - 1, 0));
@@ -50,8 +67,9 @@ export default function OnboardingPage() {
     if (error) { toast.error(error.message); return; }
 
     toast.success('Configuração concluída!');
-    // Força reload para StoreContext atualizar vehicle_type e onboarded
-    window.location.href = '/';
+    // Sem recarregar a página: a sessão fica só em memória e o reload deslogava o dono.
+    concluirOnboarding(vehicleType);
+    navigate('/');
   };
 
   return (
