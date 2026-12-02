@@ -6,7 +6,8 @@ import type { MemberPermissions } from '@/hooks/useAuth';
 export type View =
   | 'dashboard' | 'new' | 'express' | 'orders' | 'details' | 'materials' | 'reports' | 'mechanics'
   | 'pos-venda' | 'fluxo-caixa' | 'satisfacao' | 'estoque' | 'balcao' | 'quadro' | 'agenda'
-  | 'boletos' | 'fiados' | 'cotacao' | 'encomendas' | 'mais' | 'receber' | 'clientes' | 'pagar-equipe' | 'notas-fiscais';
+  | 'boletos' | 'fiados' | 'cotacao' | 'encomendas' | 'mais' | 'receber' | 'clientes' | 'pagar-equipe' | 'notas-fiscais'
+  | 'pedidos-site';
 
 export type Area = 'inicio' | 'oficina' | 'balcao' | 'caixa' | 'mais';
 
@@ -31,6 +32,7 @@ export const TELAS: Record<View, Tela> = {
   details:       { nome: 'OS', area: 'oficina' },
   materials:     { nome: 'Peças da OS', area: 'oficina' },
   balcao:        { nome: 'Vendas', area: 'balcao', perm: 'balcao', recurso: 'balcao', busca: 'balcao nota vender venda peca' },
+  'pedidos-site': { nome: 'Site', area: 'balcao', perm: 'balcao', busca: 'pedidos do site loja online internet compra cliente entrega frete' },
   encomendas:    { nome: 'Encomendas', area: 'balcao', perm: 'estoque', recurso: 'encomendas', busca: 'pedido cliente peca encomendar' },
   'fluxo-caixa': { nome: 'Hoje', area: 'caixa', perm: 'caixa', recurso: 'fluxo-caixa', busca: 'caixa fluxo entrada saida retirada estorno' },
   fiados:        { nome: 'Fiado', area: 'caixa', perm: 'fiados', recurso: 'fiados', busca: 'fiado devendo cobranca' },
@@ -50,7 +52,7 @@ export const TELAS: Record<View, Tela> = {
 /** Abas que aparecem no topo de cada área (na ordem). */
 export const ABAS: Partial<Record<Area, View[]>> = {
   oficina: ['orders', 'quadro', 'agenda'],
-  balcao: ['balcao', 'encomendas'],
+  balcao: ['balcao', 'pedidos-site', 'encomendas'],
   caixa: ['fluxo-caixa', 'fiados', 'boletos', 'pagar-equipe'],
 };
 

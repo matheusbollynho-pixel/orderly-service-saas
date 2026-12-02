@@ -20,6 +20,26 @@ export interface CamposLojaOnline {
   site_fotos?: string[] | null;
   site_banner?: boolean;
   site_banner_chamada?: string | null;
+  site_peso_kg?: number | null;
+  site_altura_cm?: number | null;
+  site_largura_cm?: number | null;
+  site_comprimento_cm?: number | null;
+}
+
+/** Peso e medidas da embalagem, para cotar frete de Correios/transportadora */
+const MEDIDAS: { campo: keyof CamposLojaOnline; nome: string; dica: string }[] = [
+  { campo: 'site_peso_kg', nome: 'Peso (kg)', dica: '0,5' },
+  { campo: 'site_altura_cm', nome: 'Altura (cm)', dica: '10' },
+  { campo: 'site_largura_cm', nome: 'Largura (cm)', dica: '15' },
+  { campo: 'site_comprimento_cm', nome: 'Compr. (cm)', dica: '20' },
+];
+
+/** "0,5" → 0.5 ; vazio → null */
+function lerNumero(v: string): number | null {
+  const t = v.trim().replace(',', '.');
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 const NENHUMA = '__nenhuma__';
@@ -183,6 +203,23 @@ export function SecaoLojaOnline({ produto, onChange }: { produto: CamposLojaOnli
               {!fotos.length && <p className="text-xs text-amber-600">Coloque pelo menos 1 foto — o banner fica sem imagem.</p>}
             </>
           )}
+        </div>
+
+        <div>
+          <Label>Embalagem para frete <span className="font-normal text-xs text-muted-foreground">(Correios/transportadora — produto embalado)</span></Label>
+          <div className="mt-1 grid grid-cols-4 gap-2">
+            {MEDIDAS.map((m) => (
+              <div key={m.campo}>
+                <span className="block text-[11px] text-muted-foreground">{m.nome}</span>
+                <Input
+                  inputMode="decimal"
+                  defaultValue={produto[m.campo] == null ? '' : String(produto[m.campo]).replace('.', ',')}
+                  onChange={(e) => onChange(m.campo, lerNumero(e.target.value))}
+                  placeholder={m.dica}
+                />
+              </div>
+            ))}
+          </div>
         </div>
 
         <div>

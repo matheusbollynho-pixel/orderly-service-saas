@@ -127,3 +127,136 @@ export async function apagarFotoLoja(url: string) {
   if (i < 0) return;
   await supabase.storage.from('loja-produtos').remove([decodeURIComponent(url.slice(i + marca.length))]);
 }
+
+// ---------------------------------------------------------------- pedidos do site
+
+export type StatusPedidoSite = 'novo' | 'pago' | 'enviado' | 'concluido' | 'cancelado';
+
+export const STATUS_PEDIDO_SITE: Record<StatusPedidoSite, { nome: string; cor: string }> = {
+  novo:      { nome: 'Novo — confirmar pagamento', cor: 'bg-yellow-500/15 text-yellow-500 border-yellow-500/30' },
+  pago:      { nome: 'Pago — separar', cor: 'bg-blue-500/15 text-blue-400 border-blue-500/30' },
+  enviado:   { nome: 'Saiu / pronto p/ retirar', cor: 'bg-purple-500/15 text-purple-400 border-purple-500/30' },
+  concluido: { nome: 'Concluído', cor: 'bg-green-500/15 text-green-500 border-green-500/30' },
+  cancelado: { nome: 'Cancelado', cor: 'bg-red-500/15 text-red-400 border-red-500/30' },
+};
+
+export const PAGAMENTO_SITE: Record<string, string> = {
+  pix: 'Pix', cartao: 'Cartão', na_entrega: 'Na entrega / retirada',
+};
+
+export interface PedidoSiteItem {
+  id: string; product_id: string | null; nome: string; foto: string | null;
+  preco_unit: number; quantidade: number; subtotal: number;
+}
+
+export interface PedidoSite {
+  id: string; numero: number; status: StatusPedidoSite; created_at: string; updated_at: string;
+  cliente_nome: string; cliente_telefone: string | null; cliente_email: string | null; cliente_cpf: string | null;
+  client_id: string | null;
+  entrega_tipo: 'retirada' | 'local' | 'correios'; entrega_nome: string; entrega_prazo: string | null;
+  entrega_endereco: {
+    destinatario: string; cep: string; logradouro: string; numero: string; complemento: string | null;
+    bairro: string; cidade: string; uf: string; referencia: string | null;
+  } | null;
+  pagamento: string; subtotal: number; desconto: number; frete: number; total: number;
+  observacao: string | null; rastreio: string | null; motivo_cancelamento: string | null;
+  itens: PedidoSiteItem[];
+}
+
+/** Pedidos do site da loja (mais novos primeiro). Atualiza sozinho a cada minuto. */
+export function usePedidosSite() {
+  const { storeId } = useStore();
+  return useQuery({
+    queryKey: ['pedidos-site', storeId],
+    enabled: !!storeId,
+    refetchInterval: 60_000,
+    queryFn: async (): Promise<PedidoSite[]> => {
+      const { data, error } = await sb
+        .from('loja_pedidos')
+        .select('*, itens:loja_pedido_itens(id, product_id, nome, foto, preco_unit, quantidade, subtotal)')
+        .eq('store_id', storeId)
+        .order('created_at', { ascending: false })
+        .limit(300);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+}
+
+export function useMudarStatusPedido() {
+  const { storeId } = useStore();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (a: { id: string; status: StatusPedidoSite; rastreio?: string; motivo?: string }) => {
+      const { error } = await sb.rpc('loja_pedido_status', {
+        p_pedido_id: a.id, p_status: a.status, p_rastreio: a.rastreio ?? null, p_motivo: a.motivo ?? null,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['pedidos-site', storeId] });
+    },
+  });
+}
+
+// ---------------------------------------------------------------- entrega e pagamento do site
+
+export interface LojaConfig {
+  store_id: string;
+  retirada_ativa: boolean;
+  retirada_prazo: string;
+  local_ativo: boolean;
+  local_nome: string;
+  local_cep_inicio: string;
+  local_cep_fim: string;
+  local_taxa: number;
+  local_gratis_acima: number | null;
+  local_prazo: string;
+  correios_ativo: boolean;
+  pix_desconto_pct: number;
+}
+
+export const CONFIG_PADRAO: Omit<LojaConfig, 'store_id'> = {
+  retirada_ativa: true,
+  retirada_prazo: 'Pronto para retirar em até 1 dia útil',
+  local_ativo: false,
+  local_nome: 'Entrega na cidade',
+  local_cep_inicio: '00000000',
+  local_cep_fim: '00000000',
+  local_taxa: 0,
+  local_gratis_acima: null,
+  local_prazo: 'Entrega em até 1 dia útil',
+  correios_ativo: false,
+  pix_desconto_pct: 0,
+};
+
+export function useLojaConfig() {
+  const { storeId } = useStore();
+  return useQuery({
+    queryKey: ['loja-config', storeId],
+    enabled: !!storeId,
+    queryFn: async (): Promise<LojaConfig> => {
+      const { data, error } = await sb.from('loja_config').select('*').eq('store_id', storeId).maybeSingle();
+      if (error) throw error;
+      const c = data ?? { ...CONFIG_PADRAO, store_id: storeId };
+      return {
+        ...c,
+        local_taxa: Number(c.local_taxa) || 0,
+        local_gratis_acima: c.local_gratis_acima == null ? null : Number(c.local_gratis_acima),
+        pix_desconto_pct: Number(c.pix_desconto_pct) || 0,
+      };
+    },
+  });
+}
+
+export function useSalvarLojaConfig() {
+  const { storeId } = useStore();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (c: Omit<LojaConfig, 'store_id'>) => {
+      const { error } = await sb.from('loja_config').upsert({ ...c, store_id: storeId, updated_at: new Date().toISOString() });
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['loja-config', storeId] }),
+  });
+}

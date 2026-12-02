@@ -39,6 +39,7 @@ import { UpgradeModal } from '@/components/UpgradeModal';
 import MaisPage from './MaisPage';
 import InicioPage from './InicioPage';
 import AReceberPage from './AReceberPage';
+import PedidosSitePage from './PedidosSitePage';
 import { usePlanFeatures } from '@/hooks/usePlanFeatures';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -588,7 +589,11 @@ Retirada: ${retiradaInfo}`;
   // ---- v2: porta única de navegação (confere permissão e plano antes de abrir)
   // Notas fiscais só existe para loja com o módulo fiscal ligado
   const fiscalAtivo = !!(storeSettings as { fiscal_ativo?: boolean } | null)?.fiscal_ativo;
-  const acessoDe = (v: View) => (v === 'notas-fiscais' && !fiscalAtivo ? 'sem_permissao' : acesso(v, permissions, canAccess));
+  // Pedidos do site só para loja com a loja online ligada
+  const lojaOnlineAtiva = !!(storeSettings as { loja_online_ativa?: boolean } | null)?.loja_online_ativa;
+  const acessoDe = (v: View) => (
+    (v === 'notas-fiscais' && !fiscalAtivo) || (v === 'pedidos-site' && !lojaOnlineAtiva)
+      ? 'sem_permissao' : acesso(v, permissions, canAccess));
   const goTo = (v: View) => {
     const a = acessoDe(v);
     if (a === 'sem_permissao') { toast.error('Você não tem acesso a esta tela.'); return; }
@@ -862,6 +867,8 @@ Retirada: ${retiradaInfo}`;
         {currentView === 'cotacao' && <CotacaoPage />}
 
         {currentView === 'encomendas' && <EncomendasPage />}
+
+        {currentView === 'pedidos-site' && lojaOnlineAtiva && <PedidosSitePage />}
 
         {currentView === 'notas-fiscais' && fiscalAtivo && (
           <NotasFiscaisPage onAbrirVenda={permissions.balcao ? (id) => { setInitialBalcaoOrderId(id); setCurrentView('balcao'); } : undefined} />
