@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useStore } from '@/contexts/StoreContext';
@@ -160,6 +161,9 @@ export interface PedidoSite {
   } | null;
   pagamento: string; subtotal: number; desconto: number; frete: number; total: number;
   observacao: string | null; rastreio: string | null; motivo_cancelamento: string | null;
+  balcao_order_id: string | null;
+  /** nota do Balcão gerada a partir do pedido (status: aberta | finalizada | fiado | cancelada) */
+  nota: { status: string; numero: number } | null;
   itens: PedidoSiteItem[];
 }
 
@@ -173,7 +177,7 @@ export function usePedidosSite() {
     queryFn: async (): Promise<PedidoSite[]> => {
       const { data, error } = await sb
         .from('loja_pedidos')
-        .select('*, itens:loja_pedido_itens(id, product_id, nome, foto, preco_unit, quantidade, subtotal)')
+        .select('*, nota:balcao_order_id(status, numero), itens:loja_pedido_itens(id, product_id, nome, foto, preco_unit, quantidade, subtotal)')
         .eq('store_id', storeId)
         .order('created_at', { ascending: false })
         .limit(300);
@@ -195,6 +199,7 @@ export function useMudarStatusPedido() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['pedidos-site', storeId] });
+      qc.invalidateQueries({ queryKey: ['pedidos-site-novos-qtd', storeId] });
     },
   });
 }
@@ -259,4 +264,101 @@ export function useSalvarLojaConfig() {
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['loja-config', storeId] }),
   });
+}
+
+// ---------------------------------------------------------------- aviso de venda nova + Balcão
+
+/** Pedido do site vira nota do Balcão (aberta, marcada Online). Devolve o id da nota (cria uma vez só). */
+export function useAbrirPedidoNoBalcao() {
+  const { storeId } = useStore();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (pedidoId: string): Promise<string> => {
+      const { data, error } = await sb.rpc('loja_pedido_abrir_no_balcao', { p_pedido_id: pedidoId });
+      if (error) throw error;
+      return data as string;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['pedidos-site', storeId] });
+      qc.invalidateQueries({ queryKey: ['balcao-orders'] });
+    },
+  });
+}
+
+export interface PedidoNaoVisto {
+  id: string; numero: number; created_at: string; cliente_nome: string; total: number;
+  entrega_tipo: string; entrega_nome: string; pagamento: string; qtd_itens: number;
+}
+
+/**
+ * Pedidos NOVOS do site que este usuário ainda não viu (o aviso aparece até a pessoa ver).
+ * Chega na hora pelo tempo real; se o app estava fechado, aparece ao abrir.
+ */
+export function usePedidosNaoVistos(ligado: boolean) {
+  const { storeId } = useStore();
+  const qc = useQueryClient();
+  const chave = ['pedidos-site-nao-vistos', storeId];
+
+  useEffect(() => {
+    if (!ligado || !storeId) return;
+    const atualizar = () => {
+      qc.invalidateQueries({ queryKey: ['pedidos-site-nao-vistos', storeId] });
+      qc.invalidateQueries({ queryKey: ['pedidos-site', storeId] });
+      qc.invalidateQueries({ queryKey: ['pedidos-site-novos-qtd', storeId] });
+    };
+    const canal = supabase
+      .channel(`loja-pedidos-${storeId}-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'loja_pedidos', filter: `store_id=eq.${storeId}` }, atualizar)
+      .subscribe();
+    return () => { supabase.removeChannel(canal); };
+  }, [ligado, storeId, qc]);
+
+  const consulta = useQuery({
+    queryKey: chave,
+    enabled: ligado && !!storeId,
+    refetchInterval: 60_000,          // reserva, se o tempo real cair
+    refetchOnWindowFocus: true,
+    queryFn: async (): Promise<PedidoNaoVisto[]> => {
+      const { data: auth } = await supabase.auth.getUser();
+      const uid = auth.user?.id;
+      if (!uid) return [];
+      const [{ data: pedidos, error }, { data: vistos }] = await Promise.all([
+        sb.from('loja_pedidos')
+          .select('id, numero, created_at, cliente_nome, total, entrega_tipo, entrega_nome, pagamento, itens:loja_pedido_itens(quantidade)')
+          .eq('store_id', storeId).eq('status', 'novo')
+          .order('created_at', { ascending: true }).limit(30),
+        sb.from('loja_pedidos_vistos').select('pedido_id').eq('user_id', uid),
+      ]);
+      if (error) throw error;
+      const jaVi = new Set(((vistos ?? []) as { pedido_id: string }[]).map((v) => v.pedido_id));
+      return ((pedidos ?? []) as (Omit<PedidoNaoVisto, 'qtd_itens'> & { itens: { quantidade: number }[] })[])
+        .filter((p) => !jaVi.has(p.id))
+        .map(({ itens, ...p }) => ({ ...p, total: Number(p.total) || 0, qtd_itens: itens.reduce((a, i) => a + Number(i.quantidade), 0) }));
+    },
+  });
+
+  const marcarVistos = async (ids: string[]) => {
+    if (!ids.length) return;
+    const { data: auth } = await supabase.auth.getUser();
+    const uid = auth.user?.id;
+    if (!uid) return;
+    await sb.from('loja_pedidos_vistos').upsert(ids.map((pedido_id) => ({ pedido_id, user_id: uid })), { ignoreDuplicates: true });
+    qc.invalidateQueries({ queryKey: chave });
+  };
+
+  return { pedidos: consulta.data ?? [], marcarVistos };
+}
+
+/** Quantos pedidos do site estão esperando a loja (status novo) — para o número na aba. */
+export function useQtdPedidosNovos(ligado: boolean) {
+  const { storeId } = useStore();
+  return useQuery({
+    queryKey: ['pedidos-site-novos-qtd', storeId],
+    enabled: ligado && !!storeId,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const { count } = await sb.from('loja_pedidos').select('id', { count: 'exact', head: true }).eq('store_id', storeId).eq('status', 'novo');
+      return count ?? 0;
+    },
+  }).data ?? 0;
 }

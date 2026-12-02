@@ -32,6 +32,8 @@ import QuadroOficinaPage from './QuadroOficinaPage';
 import AgendaPage from './AgendaPage';
 import FiadosPage from './FiadosPage';
 import { AgendaAlertModal } from '@/components/AgendaAlertModal';
+import { PedidoSiteAlerta } from '@/components/PedidoSiteAlerta';
+import { useQtdPedidosNovos } from '@/hooks/useLojaOnline';
 import { AvisoMotoProntaDialog } from '@/components/AvisoMotoProntaDialog';
 import { NavPrincipal } from '@/components/v2/NavPrincipal';
 import { AbasArea } from '@/components/v2/AbasArea';
@@ -594,6 +596,10 @@ Retirada: ${retiradaInfo}`;
   const acessoDe = (v: View) => (
     (v === 'notas-fiscais' && !fiscalAtivo) || (v === 'pedidos-site' && !lojaOnlineAtiva)
       ? 'sem_permissao' : acesso(v, permissions, canAccess));
+  // Aviso de venda do site: dono e quem trabalha no balcão
+  const avisoSiteLigado = lojaOnlineAtiva && !!permissions.balcao;
+  const qtdPedidosNovos = useQtdPedidosNovos(avisoSiteLigado);
+  const abrirVendaDoSite = (balcaoOrderId: string) => { setInitialBalcaoOrderId(balcaoOrderId); setCurrentView('balcao'); };
   const goTo = (v: View) => {
     const a = acessoDe(v);
     if (a === 'sem_permissao') { toast.error('Você não tem acesso a esta tela.'); return; }
@@ -742,6 +748,7 @@ Retirada: ${retiradaInfo}`;
             abas={abasDaArea!}
             atual={currentView}
             acessoDe={acessoDe}
+            contagem={{ 'pedidos-site': qtdPedidosNovos }}
             onAba={(v) => { if (v === 'quadro') setFiltroQuadro('todas'); goTo(v); }}
             acoes={currentView === 'orders' && (acessoDe('new') === 'ok' || acessoDe('express') === 'ok') ? (
               <>
@@ -868,7 +875,7 @@ Retirada: ${retiradaInfo}`;
 
         {currentView === 'encomendas' && <EncomendasPage />}
 
-        {currentView === 'pedidos-site' && lojaOnlineAtiva && <PedidosSitePage />}
+        {currentView === 'pedidos-site' && lojaOnlineAtiva && <PedidosSitePage onAbrirVenda={permissions.balcao ? abrirVendaDoSite : undefined} />}
 
         {currentView === 'notas-fiscais' && fiscalAtivo && (
           <NotasFiscaisPage onAbrirVenda={permissions.balcao ? (id) => { setInitialBalcaoOrderId(id); setCurrentView('balcao'); } : undefined} />
@@ -1117,6 +1124,7 @@ Retirada: ${retiradaInfo}`;
       )}
 
       <AgendaAlertModal onGoToAgenda={() => setCurrentView('agenda')} />
+      <PedidoSiteAlerta ligado={avisoSiteLigado} onAbrirVenda={abrirVendaDoSite} onVerPedidos={() => setCurrentView('pedidos-site')} />
       {upgrade && <UpgradeModal {...upgrade} onClose={() => setUpgrade(null)} />}
       {avisoPronta && (
         <AvisoMotoProntaDialog

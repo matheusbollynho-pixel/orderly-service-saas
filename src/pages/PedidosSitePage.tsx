@@ -6,12 +6,12 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Globe, Settings2, MessageCircle, Store, Truck, Check, Ban, PackageCheck, Loader2, ShoppingBag, Info,
+  Globe, Settings2, MessageCircle, Store, Truck, Check, Ban, PackageCheck, Loader2, ShoppingBag, Info, Receipt,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import {
-  usePedidosSite, useMudarStatusPedido, STATUS_PEDIDO_SITE, PAGAMENTO_SITE,
+  usePedidosSite, useMudarStatusPedido, useAbrirPedidoNoBalcao, STATUS_PEDIDO_SITE, PAGAMENTO_SITE,
   type PedidoSite, type StatusPedidoSite,
 } from '@/hooks/useLojaOnline';
 import { ConfigEntregaDialog } from '@/components/estoque/ConfigEntregaDialog';
@@ -62,7 +62,7 @@ function Selo({ status }: { status: StatusPedidoSite }) {
   return <span className={cn('inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold', s.cor)}>{s.nome}</span>;
 }
 
-export default function PedidosSitePage() {
+export default function PedidosSitePage({ onAbrirVenda }: { onAbrirVenda?: (balcaoOrderId: string) => void }) {
   const { data: pedidos = [], isLoading, error } = usePedidosSite();
   const [filtro, setFiltro] = useState<Filtro>('abertos');
   const [abertoId, setAbertoId] = useState<string | null>(null);
@@ -124,20 +124,32 @@ export default function PedidosSitePage() {
                 </div>
                 <span className="shrink-0 text-lg font-black">{brl(p.total)}</span>
               </div>
-              <div className="mt-2"><Selo status={p.status} /></div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Selo status={p.status} />
+                {p.nota && p.nota.status !== 'cancelada' && (
+                  <span className="text-[11px] text-muted-foreground">Venda nº {p.nota.numero} {p.nota.status === 'aberta' ? '(aberta no Balcão)' : '(finalizada)'}</span>
+                )}
+              </div>
             </button>
           ))}
         </div>
       )}
 
-      {aberto && <DetalhePedido pedido={aberto} onClose={() => setAbertoId(null)} />}
+      {aberto && <DetalhePedido pedido={aberto} onClose={() => setAbertoId(null)} onAbrirVenda={onAbrirVenda} />}
       <ConfigEntregaDialog open={config} onClose={() => setConfig(false)} />
     </div>
   );
 }
 
-function DetalhePedido({ pedido: p, onClose }: { pedido: PedidoSite; onClose: () => void }) {
+function DetalhePedido({ pedido: p, onClose, onAbrirVenda }: { pedido: PedidoSite; onClose: () => void; onAbrirVenda?: (id: string) => void }) {
   const mudar = useMudarStatusPedido();
+  const abrirNoBalcao = useAbrirPedidoNoBalcao();
+  const nota = p.nota && p.nota.status !== 'cancelada' ? p.nota : null;
+  const vendaFinalizada = nota?.status === 'finalizada' || nota?.status === 'fiado';
+  const irParaBalcao = () => abrirNoBalcao.mutate(p.id, {
+    onSuccess: (id) => { onClose(); onAbrirVenda?.(id); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui abrir no Balcão'),
+  });
   const [rastreio, setRastreio] = useState(p.rastreio ?? '');
   const [cancelando, setCancelando] = useState(false);
   const [motivo, setMotivo] = useState('');
@@ -226,6 +238,24 @@ function DetalhePedido({ pedido: p, onClose }: { pedido: PedidoSite; onClose: ()
             <p className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-red-400">Motivo: {p.motivo_cancelamento}</p>
           )}
 
+          {onAbrirVenda && (aberto || nota) && (
+            <section className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-3">
+              <p className="font-semibold">
+                {!nota ? 'Venda ainda não lançada no Balcão'
+                  : vendaFinalizada ? `Venda nº ${nota.numero} finalizada no Balcão`
+                  : `Venda nº ${nota.numero} aberta no Balcão`}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {vendaFinalizada ? 'Estoque e caixa já atualizados.'
+                  : 'Abre a venda com os itens, a entrega e o desconto do site. Ao finalizar lá: sai do estoque, entra no caixa, emite a nota fiscal (se ligada) e o pedido fica como pago.'}
+              </p>
+              <Button className="h-11 w-full" disabled={abrirNoBalcao.isPending} onClick={irParaBalcao}>
+                {abrirNoBalcao.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Receipt className="h-4 w-4" />}
+                {nota ? 'Ver venda no Balcão' : 'Abrir venda no Balcão'}
+              </Button>
+            </section>
+          )}
+
           {aberto && !cancelando && !confirmarConclusao && (
             <div className="space-y-2">
               {p.status === 'novo' && (
@@ -245,7 +275,8 @@ function DetalhePedido({ pedido: p, onClose }: { pedido: PedidoSite; onClose: ()
                 </>
               )}
               {p.status === 'enviado' && (
-                <Button className="h-11 w-full" disabled={mudar.isPending} onClick={() => setConfirmarConclusao(true)}>
+                <Button className="h-11 w-full" disabled={mudar.isPending}
+                  onClick={() => (vendaFinalizada ? ir('concluido', undefined, 'Pedido concluído') : setConfirmarConclusao(true))}>
                   <Check className="h-4 w-4" /> Entregue — concluir pedido
                 </Button>
               )}
@@ -254,16 +285,16 @@ function DetalhePedido({ pedido: p, onClose }: { pedido: PedidoSite; onClose: ()
               </Button>
               <p className="flex gap-1.5 text-xs text-muted-foreground">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                Os produtos ficam reservados no site até concluir ou cancelar. Lance a venda no Balcão para dar baixa no estoque e registrar no caixa.
+                Os produtos ficam reservados no site até a venda ser finalizada no Balcão (ou o pedido cancelado).
               </p>
             </div>
           )}
 
           {confirmarConclusao && (
             <div className="space-y-2 rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-3">
-              <p className="font-semibold">Já lançou esta venda no Balcão?</p>
+              <p className="font-semibold">A venda deste pedido ainda não foi finalizada no Balcão</p>
               <p className="text-xs text-muted-foreground">
-                Ao concluir, a reserva do site acaba. A baixa no estoque e a entrada no caixa vêm da venda do Balcão.
+                Sem finalizar a venda, o estoque não baixa e o valor não entra no caixa. Concluir mesmo assim?
               </p>
               <div className="flex gap-2">
                 <Button variant="outline" className="flex-1" onClick={() => setConfirmarConclusao(false)}>Voltar</Button>

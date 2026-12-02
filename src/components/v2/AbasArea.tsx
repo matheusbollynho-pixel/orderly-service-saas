@@ -3,12 +3,13 @@ import { Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { TELAS, type Acesso, type View } from '@/lib/navegacao';
 
-export function AbasArea({ abas, atual, acessoDe, onAba, acoes }: {
+export function AbasArea({ abas, atual, acessoDe, onAba, acoes, contagem }: {
   abas: View[];
   atual: View;
   acessoDe: (v: View) => Acesso;
   onAba: (v: View) => void;
   acoes?: React.ReactNode;   // botões da área (ex.: Nova OS / Express na Oficina)
+  contagem?: Partial<Record<View, number>>;   // bolinha com número (ex.: pedidos novos do site)
 }) {
   const visiveis = abas.filter((v) => acessoDe(v) !== 'sem_permissao');
   if (visiveis.length <= 1 && !acoes) return null;
@@ -30,6 +31,9 @@ export function AbasArea({ abas, atual, acessoDe, onAba, acoes }: {
                 )}
               >
                 {TELAS[v].nome}
+                {!!contagem?.[v] && (
+                  <span className="ml-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-bold text-white">{contagem[v]}</span>
+                )}
                 {plano && <Lock className="h-3 w-3 text-yellow-500" />}
               </button>
             );
