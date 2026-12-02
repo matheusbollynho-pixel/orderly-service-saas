@@ -97,3 +97,9 @@ verify_jwt = false
 
 [functions.financeiro-resumo]
 verify_jwt = false
+
+[functions.melhor-envio-oauth]
+verify_jwt = false
+
+[functions.melhor-envio-frete]
+verify_jwt = false

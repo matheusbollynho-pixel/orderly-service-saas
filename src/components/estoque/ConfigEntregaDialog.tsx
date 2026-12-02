@@ -1,17 +1,21 @@
 // Entrega e pagamento do site: retirada na loja, entrega na cidade (faixa de CEP, taxa, frete grátis
-// acima de um valor) e desconto no Pix. O site lê isso e o pedido é calculado no banco com estes valores.
+// acima de um valor), envio para todo o Brasil pelo Melhor Envio e desconto no Pix.
+// O site lê isso e o pedido é calculado no banco com estes valores.
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { Loader2, Store, Truck, QrCode, Package } from 'lucide-react';
+import { Loader2, Store, Truck, QrCode, Package, Link2, Unplug, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
-import { useLojaConfig, useSalvarLojaConfig, CONFIG_PADRAO, type LojaConfig } from '@/hooks/useLojaOnline';
+import {
+  useLojaConfig, useSalvarLojaConfig, CONFIG_PADRAO, type LojaConfig,
+  useMelhorEnvioStatus, useConectarMelhorEnvio, useDesconectarMelhorEnvio, useProdutosSiteSemMedidas,
+} from '@/hooks/useLojaOnline';
 
-type Form = Omit<LojaConfig, 'store_id' | 'local_taxa' | 'local_gratis_acima' | 'pix_desconto_pct'> & {
-  local_taxa: string; local_gratis_acima: string; pix_desconto_pct: string;
+type Form = Omit<LojaConfig, 'store_id' | 'local_taxa' | 'local_gratis_acima' | 'pix_desconto_pct' | 'origem_cep' | 'correios_dias_extra'> & {
+  local_taxa: string; local_gratis_acima: string; pix_desconto_pct: string; origem_cep: string; correios_dias_extra: string;
 };
 
 const soDigitos = (v: string) => v.replace(/\D/g, '').slice(0, 8);
@@ -25,6 +29,11 @@ const paraTexto = (v: number | null) => (v == null ? '' : String(v).replace('.',
 export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { data, isLoading } = useLojaConfig();
   const salvar = useSalvarLojaConfig();
+  const me = useMelhorEnvioStatus(open);
+  const conectar = useConectarMelhorEnvio();
+  const desconectar = useDesconectarMelhorEnvio();
+  const conectado = !!me.data?.conectado;
+  const semMedidas = useProdutosSiteSemMedidas(open && conectado);
   const [f, setF] = useState<Form | null>(null);
 
   useEffect(() => {
@@ -34,6 +43,8 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
       local_taxa: paraTexto(data.local_taxa),
       local_gratis_acima: paraTexto(data.local_gratis_acima),
       pix_desconto_pct: paraTexto(data.pix_desconto_pct),
+      origem_cep: data.origem_cep ?? '',
+      correios_dias_extra: String(data.correios_dias_extra ?? 1),
     });
   }, [open, data]);
 
@@ -53,7 +64,15 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
       toast.error('Confira a faixa de CEP da entrega na cidade.');
       return;
     }
-    if (!f.retirada_ativa && !f.local_ativo) {
+    const diasExtra = f.correios_dias_extra.trim() === '' ? 0 : Number(f.correios_dias_extra);
+    if (!Number.isInteger(diasExtra) || diasExtra < 0 || diasExtra > 15) {
+      toast.error('Dias para separar e postar: de 0 a 15.');
+      return;
+    }
+    if (f.origem_cep !== '' && f.origem_cep.length !== 8) { toast.error('Confira o CEP de onde a loja posta.'); return; }
+    const correios = conectado && f.correios_ativo;
+    if (correios && f.origem_cep.length !== 8) { toast.error('Informe o CEP de onde a loja posta as encomendas.'); return; }
+    if (!f.retirada_ativa && !f.local_ativo && !correios) {
       toast.error('Deixe ao menos uma forma de entrega ligada.');
       return;
     }
@@ -67,7 +86,9 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
       local_taxa: taxa,
       local_gratis_acima: gratis,
       local_prazo: f.local_prazo.trim() || CONFIG_PADRAO.local_prazo,
-      correios_ativo: false,
+      correios_ativo: correios,
+      origem_cep: f.origem_cep || null,
+      correios_dias_extra: diasExtra,
       pix_desconto_pct: pix,
     }, {
       onSuccess: () => { toast.success('Entrega e pagamento do site salvos'); onClose(); },
@@ -135,9 +156,63 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
               )}
             </section>
 
-            <section className="space-y-2 rounded-lg border border-dashed border-border p-3 text-muted-foreground">
-              <p className="flex items-center gap-2 font-medium"><Package className="h-4 w-4" /> Correios e transportadoras</p>
-              <p className="text-xs">Em breve, pelo Melhor Envio. Para cotar, cada produto precisa de peso e medidas (no cadastro do produto, parte "Loja online").</p>
+            <section className="space-y-3 rounded-lg border border-border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="flex items-center gap-2 text-base"><Package className="h-4 w-4" /> Correios e transportadoras</Label>
+                {conectado && <Switch checked={f.correios_ativo} onCheckedChange={(v) => set('correios_ativo', v)} />}
+              </div>
+              {me.isLoading ? (
+                <div className="flex justify-center py-2"><Loader2 className="h-4 w-4 animate-spin" /></div>
+              ) : !conectado ? (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    Envio para todo o Brasil pelo Melhor Envio: o cliente vê o preço e o prazo de cada transportadora no site.
+                    Conecte a conta Melhor Envio da loja (as etiquetas são pagas pela carteira de lá).
+                  </p>
+                  <Button variant="outline" className="w-full" disabled={conectar.isPending}
+                    onClick={() => conectar.mutate(undefined, { onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui abrir o Melhor Envio') })}>
+                    {conectar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />} Conectar Melhor Envio
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs">
+                    <span className="min-w-0 truncate">
+                      Conta conectada{me.data?.conta_nome ? `: ${me.data.conta_nome}` : ''}{me.data?.conta_email ? ` (${me.data.conta_email})` : ''}
+                    </span>
+                    <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" disabled={desconectar.isPending}
+                      onClick={() => {
+                        if (!window.confirm('Desconectar o Melhor Envio? O site para de oferecer envio pelos Correios e transportadoras.')) return;
+                        desconectar.mutate(undefined, {
+                          onSuccess: () => { set('correios_ativo', false); toast.success('Melhor Envio desconectado'); },
+                          onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui desconectar'),
+                        });
+                      }}>
+                      <Unplug className="h-3.5 w-3.5" /> Desconectar
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <Label>CEP de onde posta</Label>
+                      <Input inputMode="numeric" value={mostrarCep(f.origem_cep)} onChange={(e) => set('origem_cep', soDigitos(e.target.value))} placeholder="48603-500" />
+                    </div>
+                    <div>
+                      <Label>Dias para separar e postar</Label>
+                      <Input inputMode="numeric" value={f.correios_dias_extra} onChange={(e) => set('correios_dias_extra', e.target.value.replace(/\D/g, '').slice(0, 2))} placeholder="1" />
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted-foreground">Os dias são somados ao prazo da transportadora no que o cliente vê.</p>
+                  {!!semMedidas.data && (
+                    <p className="flex items-start gap-1.5 rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-700 dark:text-amber-400">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {semMedidas.data === 1 ? '1 produto do site está' : `${semMedidas.data} produtos do site estão`} sem peso ou medidas.
+                        Carrinho com esses produtos não mostra frete por transportadora; preencha no cadastro do produto (parte "Loja online").
+                      </span>
+                    </p>
+                  )}
+                </>
+              )}
             </section>
 
             <section className="space-y-2 rounded-lg border border-border p-3">

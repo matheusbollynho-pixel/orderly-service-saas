@@ -218,6 +218,8 @@ export interface LojaConfig {
   local_gratis_acima: number | null;
   local_prazo: string;
   correios_ativo: boolean;
+  origem_cep: string | null;        // CEP de onde a loja posta (Melhor Envio)
+  correios_dias_extra: number;      // dias somados ao prazo da transportadora (separar/postar)
   pix_desconto_pct: number;
 }
 
@@ -232,6 +234,8 @@ export const CONFIG_PADRAO: Omit<LojaConfig, 'store_id'> = {
   local_gratis_acima: null,
   local_prazo: 'Entrega em até 1 dia útil',
   correios_ativo: false,
+  origem_cep: null,
+  correios_dias_extra: 1,
   pix_desconto_pct: 0,
 };
 
@@ -249,6 +253,8 @@ export function useLojaConfig() {
         local_taxa: Number(c.local_taxa) || 0,
         local_gratis_acima: c.local_gratis_acima == null ? null : Number(c.local_gratis_acima),
         pix_desconto_pct: Number(c.pix_desconto_pct) || 0,
+        origem_cep: c.origem_cep ?? null,
+        correios_dias_extra: c.correios_dias_extra == null ? 1 : Number(c.correios_dias_extra),
       };
     },
   });
@@ -263,6 +269,74 @@ export function useSalvarLojaConfig() {
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['loja-config', storeId] }),
+  });
+}
+
+// ---------------------------------------------------------------- Melhor Envio (envio para todo o Brasil)
+
+export interface MelhorEnvioStatus { conectado: boolean; conta_nome: string | null; conta_email: string | null; conectado_em: string | null }
+
+/** A loja conectou a conta Melhor Envio? (o token nunca chega ao navegador) */
+export function useMelhorEnvioStatus(ligado = true) {
+  const { storeId } = useStore();
+  return useQuery({
+    queryKey: ['melhor-envio-status', storeId],
+    enabled: !!storeId && ligado,
+    queryFn: async (): Promise<MelhorEnvioStatus> => {
+      const { data, error } = await sb.rpc('melhor_envio_status', { p_store_id: storeId });
+      if (error) throw error;
+      const r = Array.isArray(data) ? data[0] : data;
+      return { conectado: !!r?.conectado, conta_nome: r?.conta_nome ?? null, conta_email: r?.conta_email ?? null, conectado_em: r?.conectado_em ?? null };
+    },
+  });
+}
+
+/** Leva a pessoa para a tela "Autorizar" do Melhor Envio; depois ela volta para esta mesma tela. */
+export function useConectarMelhorEnvio() {
+  const { storeId } = useStore();
+  return useMutation({
+    mutationFn: async () => {
+      const voltar = `${window.location.origin}${window.location.pathname}`;
+      const { data, error } = await supabase.functions.invoke('melhor-envio-oauth', { body: { store_id: storeId, voltar_para: voltar } });
+      if (error) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const msg = await (error as any)?.context?.json?.().then((j: { error?: string }) => j?.error).catch(() => null);
+        throw new Error(msg || 'Não consegui abrir o Melhor Envio');
+      }
+      if (!data?.url) throw new Error(data?.error || 'Não consegui abrir o Melhor Envio');
+      window.location.assign(data.url);
+    },
+  });
+}
+
+export function useDesconectarMelhorEnvio() {
+  const { storeId } = useStore();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { error } = await sb.rpc('melhor_envio_desconectar', { p_store_id: storeId });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['melhor-envio-status', storeId] });
+      qc.invalidateQueries({ queryKey: ['loja-config', storeId] });
+    },
+  });
+}
+
+/** Produtos do site sem peso/medidas (sem isso o Melhor Envio não cota o carrinho). */
+export function useProdutosSiteSemMedidas(ligado = true) {
+  const { storeId } = useStore();
+  return useQuery({
+    queryKey: ['site-sem-medidas', storeId],
+    enabled: !!storeId && ligado,
+    queryFn: async (): Promise<number> => {
+      const { count, error } = await sb.from('inventory_products').select('id', { count: 'exact', head: true })
+        .eq('store_id', storeId).eq('site_visivel', true)
+        .or('site_peso_kg.is.null,site_peso_kg.lte.0,site_altura_cm.is.null,site_altura_cm.lte.0,site_largura_cm.is.null,site_largura_cm.lte.0,site_comprimento_cm.is.null,site_comprimento_cm.lte.0');
+      if (error) throw error;
+      return count ?? 0;
+    },
   });
 }
 

@@ -87,7 +87,9 @@ export default function Index() {
   // v2: OS aberta pelo botão "Entregar e receber" do Quadro já abre a janela de entrega
   const [abrirEntrega, setAbrirEntrega] = useState(false);
   const { settings: storeSettings } = useStoreSettings();
-  const [currentView, setCurrentView] = useState<View>(() => lerTelaInicial(permissions));
+  // Voltando da tela "Autorizar" do Melhor Envio: abre direto nos Pedidos do site (lá aparece o aviso)
+  const [currentView, setCurrentView] = useState<View>(() =>
+    new URLSearchParams(window.location.search).has('melhor_envio') ? 'pedidos-site' : lerTelaInicial(permissions));
   useEffect(() => { if (currentView !== 'fiados') setFiadoFoco(undefined); }, [currentView]);
   const [selectedOrder, setSelectedOrder] = useState<ServiceOrder | null>(null);
   const [searchQuery, setSearchQuery] = useState('');

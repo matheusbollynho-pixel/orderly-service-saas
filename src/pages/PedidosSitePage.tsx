@@ -1,6 +1,7 @@
 // Pedidos feitos pelo site da loja (loja online). O pedido reserva os produtos no site;
 // a baixa de estoque e o caixa continuam pelo Balcão, como qualquer venda.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -67,6 +68,22 @@ export default function PedidosSitePage({ onAbrirVenda }: { onAbrirVenda?: (balc
   const [filtro, setFiltro] = useState<Filtro>('abertos');
   const [abertoId, setAbertoId] = useState<string | null>(null);
   const [config, setConfig] = useState(false);
+  const qc = useQueryClient();
+
+  // Voltou da tela "Autorizar" do Melhor Envio: avisa, limpa o endereço e reabre a configuração
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const r = url.searchParams.get('melhor_envio');
+    if (!r) return;
+    url.searchParams.delete('melhor_envio');
+    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+    if (r === 'conectado') toast.success('Melhor Envio conectado! Confira o CEP de onde a loja posta e ligue o envio.');
+    else if (r === 'cancelado') toast.info('Conexão com o Melhor Envio cancelada.');
+    else if (r === 'expirou') toast.error('A autorização demorou demais. Clique em "Conectar Melhor Envio" de novo.');
+    else toast.error('Não consegui conectar o Melhor Envio. Tente de novo.');
+    qc.invalidateQueries({ queryKey: ['melhor-envio-status'] });
+    setConfig(true);
+  }, [qc]);
 
   const contagem = useMemo(() => {
     const c: Record<string, number> = {};
