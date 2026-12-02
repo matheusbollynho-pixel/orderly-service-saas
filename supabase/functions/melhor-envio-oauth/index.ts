@@ -1,9 +1,10 @@
 // Conectar a conta Melhor Envio da loja (OAuth2).
 //  POST (com login do SpeedSeekOS)  { store_id, voltar_para } -> { url }  — endereço da tela "Autorizar" do Melhor Envio
 //  GET  ?code=...&state=...          — o Melhor Envio volta aqui; troca o código pelo token e devolve a pessoa ao app
+//  POST com x-cron-secret            — manutenção diária (renova tokens, limpa cotações vencidas)
 // O token fica em melhor_envio_contas (só o servidor lê).
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { ME_URL, ME_CALLBACK, ME_ESCOPOS, ME_CLIENT_ID, pedirToken, expiraEm, meFetch } from '../_shared/melhorEnvio.ts'
+import { ME_URL, ME_CALLBACK, ME_ESCOPOS, ME_CLIENT_ID, pedirToken, expiraEm, meFetch, tokenDaLoja } from '../_shared/melhorEnvio.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const admin = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
@@ -79,9 +80,35 @@ async function retorno(url: URL) {
   return ir('conectado')
 }
 
+/**
+ * Manutenção diária (cron public.cron_http, com x-cron-secret):
+ * renova o token das lojas antes de vencer — sem isso, loja que passa 45 dias sem nenhuma cotação perde a conexão —
+ * e apaga cotações vencidas e autorizações abandonadas.
+ */
+async function manutencao() {
+  const limite = new Date(Date.now() + 10 * 86400_000).toISOString()
+  const { data: contas } = await admin.from('melhor_envio_contas').select('store_id').lt('expires_at', limite)
+  let renovadas = 0
+  const falhas: string[] = []
+  for (const c of contas ?? []) {
+    if (await tokenDaLoja(admin, c.store_id, true)) renovadas++
+    else falhas.push(c.store_id)
+  }
+  if (falhas.length) console.error('melhor-envio renovar falhou', falhas.join(','))
+  await admin.from('loja_frete_cotacoes').delete().lt('expira_em', new Date(Date.now() - 86400_000).toISOString())
+  await admin.from('melhor_envio_oauth_estados').delete().lt('created_at', new Date(Date.now() - 86400_000).toISOString())
+  return json({ renovadas, falhas: falhas.length })
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
   try {
+    const cron = req.headers.get('x-cron-secret')
+    if (cron !== null) {
+      const segredo = Deno.env.get('CRON_SECRET')
+      if (!segredo || cron !== segredo) return json({ error: 'Não autorizado' }, 401)
+      return await manutencao()
+    }
     if (req.method === 'GET') return await retorno(new URL(req.url))
     if (req.method === 'POST') return await iniciar(req)
     return json({ error: 'Método não suportado' }, 405)

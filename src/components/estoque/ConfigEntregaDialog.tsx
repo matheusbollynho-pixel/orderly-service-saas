@@ -70,7 +70,8 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
       return;
     }
     if (f.origem_cep !== '' && f.origem_cep.length !== 8) { toast.error('Confira o CEP de onde a loja posta.'); return; }
-    const correios = conectado && f.correios_ativo;
+    // Status do Melhor Envio ainda carregando (ou falhou): mantém o que estava salvo, não desliga sem querer
+    const correios = me.data ? conectado && f.correios_ativo : f.correios_ativo;
     if (correios && f.origem_cep.length !== 8) { toast.error('Informe o CEP de onde a loja posta as encomendas.'); return; }
     if (!f.retirada_ativa && !f.local_ativo && !correios) {
       toast.error('Deixe ao menos uma forma de entrega ligada.');
