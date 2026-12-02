@@ -25,7 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { Boxes, FileUp,
+import { Boxes, FileUp, Globe,
   Package,
   Plus,
   Search,
@@ -51,6 +51,10 @@ import { useTiposCliente } from '@/hooks/useTiposCliente';
 import { EntradaXml } from '@/components/estoque/EntradaXml';
 import { AbaAlmoxarifado } from '@/components/estoque/AbaAlmoxarifado';
 import { KitDialog } from '@/components/estoque/KitDialog';
+import { CategoriasSiteDialog } from '@/components/estoque/CategoriasSiteDialog';
+import { SecaoLojaOnline, type CamposLojaOnline } from '@/components/estoque/SecaoLojaOnline';
+import { BarraLojaOnline, passaFiltroSite, type FiltroSite } from '@/components/estoque/LojaOnlineLote';
+import { useLojaOnlineAtiva } from '@/hooks/useLojaOnline';
 import { UpgradeModal } from '@/components/UpgradeModal';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -183,6 +187,8 @@ function ProductFormDialog({ open, product, isEditing, isSaving, usaAlmox, onCha
     origem_fiscal?: number | null; csosn?: string | null; cfop?: string | null; pis_cofins_cst?: number | null;
   };
   const { VEHICLE_CAP } = useVehicleLabel();
+  // Loja com site ligado: seção "Loja online" (mostrar no site, categoria do site, fotos)
+  const { data: lojaOnline = false } = useLojaOnlineAtiva();
   const { canAccess, getUpgradeLink, getRequiredPlan } = usePlanFeatures();
   const iaLocked = !canAccess('ia-atendimento');
   const [showIaUpgrade, setShowIaUpgrade] = useState(false);
@@ -605,6 +611,8 @@ function ProductFormDialog({ open, product, isEditing, isSaving, usaAlmox, onCha
             </div>
           </section>
 
+          {lojaOnline && <SecaoLojaOnline produto={product as CamposLojaOnline} onChange={onChange} />}
+
           {/* Observações */}
           <section>
             <Label>Observações</Label>
@@ -852,6 +860,16 @@ export default function InventoryPage() {
   const [search, setSearch] = useState('');
   const [xmlOpen, setXmlOpen] = useState(false);
   const [kitAberto, setKitAberto] = useState<InventoryProduct | 'novo' | null>(null);
+  const [categoriasSiteAberto, setCategoriasSiteAberto] = useState(false);
+  const { data: lojaOnline = false } = useLojaOnlineAtiva();
+  const [filtroSite, setFiltroSite] = useState<FiltroSite>('todos');
+  const [selecionando, setSelecionando] = useState(false);
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
+  const alternarSelecao = (id: string) => setSelecionados((prev) => {
+    const n = new Set(prev);
+    if (n.has(id)) n.delete(id); else n.add(id);
+    return n;
+  });
   const [tab, setTab] = useState('produtos');
   const [filterLowStock, setFilterLowStock] = useState(false);
 
@@ -870,13 +888,16 @@ export default function InventoryPage() {
     if (filterLowStock) {
       list = list.filter((p) => p.active && p.stock_minimum > 0 && p.stock_current <= p.stock_minimum);
     }
+    if (lojaOnline && filtroSite !== 'todos') {
+      list = list.filter((p) => passaFiltroSite(p as CamposLojaOnline, filtroSite));
+    }
     if (!search.trim()) return list;
     const q = search.toLowerCase();
     return list.filter(
       (p) =>
         matchesSearch(q, p.name, p.code, p.category, p.brand, p.moto_model)
     );
-  }, [products, search, filterLowStock]);
+  }, [products, search, filterLowStock, lojaOnline, filtroSite]);
 
   const lowStock = useMemo(
     () => products.filter((p) => p.active && p.stock_minimum > 0 && p.stock_current <= p.stock_minimum),
@@ -943,6 +964,11 @@ export default function InventoryPage() {
           <Package className="h-5 w-5" /> Estoque
         </h2>
         <div className="flex gap-1.5">
+          {lojaOnline && (
+            <Button size="sm" variant="outline" onClick={() => setCategoriasSiteAberto(true)}>
+              <Globe className="h-4 w-4 mr-1" /> Categorias do site
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => setXmlOpen(true)}>
             <FileUp className="h-4 w-4 mr-1" /> Entrada por XML
           </Button>
@@ -955,6 +981,7 @@ export default function InventoryPage() {
         </div>
       </div>
       <EntradaXml open={xmlOpen} onClose={() => setXmlOpen(false)} products={products} usaAlmox={usaAlmox} equipe={equipe} />
+      <CategoriasSiteDialog open={categoriasSiteAberto} onClose={() => setCategoriasSiteAberto(false)} />
       <KitDialog open={!!kitAberto} kit={kitAberto === 'novo' ? null : kitAberto} products={products} onClose={() => setKitAberto(null)} />
 
       {/* Alerta estoque baixo – clicável para filtrar */}
@@ -1005,6 +1032,18 @@ export default function InventoryPage() {
             />
           </div>
 
+          {lojaOnline && (
+            <BarraLojaOnline
+              filtro={filtroSite}
+              onFiltro={setFiltroSite}
+              selecionando={selecionando}
+              onSelecionando={setSelecionando}
+              selecionados={selecionados}
+              onSelecionados={setSelecionados}
+              idsVisiveis={filteredProducts.map((p) => p.id)}
+            />
+          )}
+
           {isLoadingProducts ? (
             <div className="space-y-2">
               {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-20 rounded-xl" />)}
@@ -1031,6 +1070,15 @@ export default function InventoryPage() {
                       isLow && 'border-[#C1272D] border-2'
                     )}
                   >
+                    {selecionando && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Selecionar ${p.name}`}
+                        className="mt-0.5 h-5 w-5 flex-shrink-0 accent-primary"
+                        checked={selecionados.has(p.id)}
+                        onChange={() => alternarSelecao(p.id)}
+                      />
+                    )}
                     {/* Stock indicator */}
                     <div className={cn(
                       'mt-0.5 flex-shrink-0 w-2 h-2 rounded-full',
@@ -1044,6 +1092,9 @@ export default function InventoryPage() {
                           <p className="font-semibold text-sm truncate">
                             {(p as { e_kit?: boolean }).e_kit && <span className="mr-1.5 rounded bg-sky-500/15 px-1.5 text-[10px] font-semibold text-sky-500 align-middle">KIT</span>}
                             {p.name}
+                            {lojaOnline && (p as CamposLojaOnline).site_visivel && (
+                              <span className="ml-1.5 rounded bg-emerald-500/15 px-1.5 text-[10px] font-semibold text-emerald-500 align-middle">NO SITE</span>
+                            )}
                           </p>
                           <p className="text-xs text-muted-foreground">{p.code}{p.category ? ` · ${p.category}` : ''}{p.brand ? ` · ${p.brand}` : ''}</p>
                         </div>

@@ -1,0 +1,175 @@
+import { useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { ImagePlus, Loader2, Plus, Star, X } from 'lucide-react';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { cn } from '@/lib/utils';
+import { useStore } from '@/contexts/StoreContext';
+import { pedirTexto } from '@/components/v2/Confirmacao';
+import { enviarFotoLoja, MAX_FOTOS_PRODUTO, useLojaCategorias, useSalvarCategoria } from '@/hooks/useLojaOnline';
+
+export interface CamposLojaOnline {
+  site_visivel?: boolean;
+  site_categoria_id?: string | null;
+  site_subcategoria_id?: string | null;
+  site_descricao?: string | null;
+  site_fotos?: string[] | null;
+}
+
+const NENHUMA = '__nenhuma__';
+
+/** Seção "Loja online" do cadastro do produto: mostrar no site, categoria do site, fotos e descrição. */
+export function SecaoLojaOnline({ produto, onChange }: { produto: CamposLojaOnline; onChange: (campo: string, valor: unknown) => void }) {
+  const { storeId } = useStore();
+  const { data: categorias = [] } = useLojaCategorias();
+  const salvarCategoria = useSalvarCategoria();
+  const [enviando, setEnviando] = useState(0);
+  const arquivo = useRef<HTMLInputElement>(null);
+
+  const fotos = produto.site_fotos ?? [];
+  const visivel = produto.site_visivel === true;
+  const maes = categorias.filter((c) => !c.parent_id && c.ativo);
+  const subs = categorias.filter((c) => c.parent_id && c.parent_id === produto.site_categoria_id && c.ativo);
+
+  const criarCategoria = async (parentId: string | null) => {
+    const nome = await pedirTexto({
+      titulo: parentId ? 'Nova subcategoria' : 'Nova categoria do site',
+      descricao: 'Fica disponível para os outros produtos também.',
+      verbo: 'Criar',
+      obrigatorio: true,
+    });
+    if (!nome?.trim()) return;
+    const irmas = categorias.filter((c) => c.parent_id === parentId);
+    try {
+      const nova = await salvarCategoria.mutateAsync({ nome, parent_id: parentId, ordem: irmas.length + 1 });
+      if (parentId) onChange('site_subcategoria_id', nova.id);
+      else { onChange('site_categoria_id', nova.id); onChange('site_subcategoria_id', null); }
+      toast.success('Categoria criada');
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não consegui criar a categoria');
+    }
+  };
+
+  const adicionarFotos = async (lista: FileList | null) => {
+    if (!lista?.length || !storeId) return;
+    const cabem = MAX_FOTOS_PRODUTO - fotos.length;
+    const escolhidas = Array.from(lista).slice(0, Math.max(0, cabem));
+    if (lista.length > cabem) toast.message(`No máximo ${MAX_FOTOS_PRODUTO} fotos por produto`);
+    setEnviando(escolhidas.length);
+    const novas: string[] = [];
+    for (const f of escolhidas) {
+      try {
+        novas.push(await enviarFotoLoja(storeId, f, 'produtos'));
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'Não consegui enviar a foto');
+      }
+      setEnviando((n) => n - 1);
+    }
+    if (novas.length) onChange('site_fotos', [...fotos, ...novas]);
+    if (arquivo.current) arquivo.current.value = '';
+  };
+
+  // A primeira foto é a que aparece no card do site
+  const tornarPrincipal = (i: number) => onChange('site_fotos', [fotos[i], ...fotos.filter((_, j) => j !== i)]);
+  const remover = (i: number) => onChange('site_fotos', fotos.filter((_, j) => j !== i));
+
+  return (
+    <section className="rounded-xl border border-border/60 p-3 space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Loja online</h3>
+          <p className="text-xs text-muted-foreground">Aparece no site só se estiver marcado, com estoque e preço de venda.</p>
+        </div>
+        <label className="flex items-center gap-2 text-sm font-medium shrink-0">
+          <Switch checked={visivel} onCheckedChange={(v) => onChange('site_visivel', v)} />
+          Mostrar no site
+        </label>
+      </div>
+
+      <div className={cn('space-y-3', !visivel && 'opacity-60')}>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label>Categoria do site</Label>
+            <div className="flex gap-1">
+              <Select
+                value={produto.site_categoria_id ?? NENHUMA}
+                onValueChange={(v) => { onChange('site_categoria_id', v === NENHUMA ? null : v); onChange('site_subcategoria_id', null); }}
+              >
+                <SelectTrigger><SelectValue placeholder="Escolha" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NENHUMA}>Sem categoria</SelectItem>
+                  {maes.map((c) => <SelectItem key={c.id} value={c.id}>{c.nome}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Button type="button" variant="outline" size="icon" title="Nova categoria" onClick={() => criarCategoria(null)}>
+                <Plus className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+          <div>
+            <Label>Subcategoria</Label>
+            <div className="flex gap-1">
+              <Select
+                value={produto.site_subcategoria_id ?? NENHUMA}
+                onValueChange={(v) => onChange('site_subcategoria_id', v === NENHUMA ? null : v)}
+                disabled={!produto.site_categoria_id}
+              >
+                <SelectTrigger><SelectValue placeholder="Opcional" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NENHUMA}>Nenhuma</SelectItem>
+                  {subs.map((c) => <SelectItem key={c.id} value={c.id}>{c.nome}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Button type="button" variant="outline" size="icon" title="Nova subcategoria" disabled={!produto.site_categoria_id}
+                onClick={() => criarCategoria(produto.site_categoria_id ?? null)}>
+                <Plus className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <Label>Fotos ({fotos.length}/{MAX_FOTOS_PRODUTO}) <span className="font-normal text-xs text-muted-foreground">— a primeira é a da vitrine</span></Label>
+          <div className="flex flex-wrap gap-2 mt-1">
+            {fotos.map((url, i) => (
+              <div key={url} className={cn('relative h-20 w-20 rounded-lg overflow-hidden border', i === 0 ? 'border-primary' : 'border-border/60')}>
+                <img src={url} alt="" className="h-full w-full object-cover" />
+                <button type="button" title="Tirar foto" onClick={() => remover(i)}
+                  className="absolute top-0.5 right-0.5 rounded-full bg-black/60 p-0.5 text-white">
+                  <X className="h-3 w-3" />
+                </button>
+                {i > 0 && (
+                  <button type="button" title="Usar como principal" onClick={() => tornarPrincipal(i)}
+                    className="absolute bottom-0.5 left-0.5 rounded-full bg-black/60 p-0.5 text-white">
+                    <Star className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+            {Array.from({ length: enviando }).map((_, i) => (
+              <div key={`env-${i}`} className="h-20 w-20 rounded-lg border border-dashed flex items-center justify-center">
+                <Loader2 className="h-4 w-4 animate-spin" />
+              </div>
+            ))}
+            {fotos.length + enviando < MAX_FOTOS_PRODUTO && (
+              <button type="button" onClick={() => arquivo.current?.click()}
+                className="h-20 w-20 rounded-lg border border-dashed border-muted-foreground/40 flex flex-col items-center justify-center text-xs text-muted-foreground hover:bg-muted/30">
+                <ImagePlus className="h-5 w-5 mb-1" /> Foto
+              </button>
+            )}
+          </div>
+          <input ref={arquivo} type="file" accept="image/*" multiple className="hidden" onChange={(e) => adicionarFotos(e.target.files)} />
+        </div>
+
+        <div>
+          <Label>Descrição para o site <span className="font-normal text-xs text-muted-foreground">(vazio = usa a descrição do produto)</span></Label>
+          <Textarea rows={3} value={produto.site_descricao ?? ''} onChange={(e) => onChange('site_descricao', e.target.value)}
+            placeholder="Como usar, rendimento, diluição, para que serve..." />
+        </div>
+      </div>
+    </section>
+  );
+}
