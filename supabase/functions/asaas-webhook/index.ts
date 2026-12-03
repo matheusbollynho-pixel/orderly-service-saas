@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { parteDaVenda } from '../_shared/jurosParcelamento.ts'
+import { sha256Hex } from '../_shared/asaasConta.ts'
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -566,6 +567,32 @@ async function finalizarFiado(fiadoId: string, valor: number, metodo: string, as
 }
 
 // ── Servidor ───────────────────────────────────────────────────────────────
+// Pagamento vindo da conta Asaas de uma loja: só OS, venda do Balcão ou fiado DAQUELA loja.
+async function pagamentoDaLoja(storeId: string, event: string, payment: Record<string, unknown> | undefined) {
+  if (!payment || !['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED'].includes(event)) return { skipped: true, event }
+  const ref = (payment.externalReference as string) || ''
+  const valor = parteDaVenda(parseFloat(String(payment.value || '0')), payment.description as string | null)
+  const metodo = mapBillingType((payment.billingType as string) || '')
+  const pid = (payment.id as string) || ''
+  console.log('asaas-webhook loja', storeId, 'event:', event, 'ref:', ref, 'id:', pid)
+
+  if (ref.startsWith('fiado-')) {
+    const fiadoId = ref.slice(6)
+    const { data: f } = await supabase.from('fiados').select('id').eq('id', fiadoId).eq('store_id', storeId).maybeSingle()
+    if (!f) return { skipped: true, reason: 'Fiado não é desta loja', ref }
+    return await finalizarFiado(fiadoId, valor, metodo, pid)
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref)) {
+    // Cobrança criada direto no painel do Asaas (sem referência do sistema): não é com a gente
+    return { skipped: true, reason: 'Cobrança sem referência do SpeedSeekOS', ref }
+  }
+  const { data: os } = await supabase.from('service_orders').select('id').eq('id', ref).eq('store_id', storeId).maybeSingle()
+  if (os) return await finalizarOS(ref, valor, metodo, pid)
+  const { data: venda } = await supabase.from('balcao_orders').select('id').eq('id', ref).eq('store_id', storeId).maybeSingle()
+  if (venda) return await finalizarBalcao(ref, valor, metodo, pid)
+  return { skipped: true, reason: 'Referência não é desta loja', ref }
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
 
@@ -575,11 +602,31 @@ Deno.serve(async (req) => {
     const webhookToken = req.headers.get('asaas-access-token')
     const authHeader = req.headers.get('authorization') || ''
     const isServiceRole = authHeader === `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`
+
+    // Conta Asaas de uma LOJA (webhook criado pelo asaas-conectar): ?loja=<id>&conta=pecas|servicos,
+    // token só daquela conta. Só confirma OS/venda/fiado da própria loja; mensalidade nunca entra aqui.
+    const params = new URL(req.url).searchParams
+    const lojaParam = params.get('loja')
+    if (lojaParam) {
+      const conta = params.get('conta') ?? ''
+      if (!/^[0-9a-f-]{36}$/i.test(lojaParam) || !['pecas', 'servicos'].includes(conta) || !webhookToken) {
+        return json({ error: 'Unauthorized' }, 401)
+      }
+      const { data: reg } = await supabase.from('asaas_webhook_lojas').select('token_hash')
+        .eq('store_id', lojaParam).eq('conta', conta).maybeSingle()
+      if (!reg || reg.token_hash !== await sha256Hex(webhookToken)) {
+        console.warn('Token de loja inválido', lojaParam, conta)
+        return json({ error: 'Unauthorized' }, 401)
+      }
+      const body = await req.json()
+      return json(await pagamentoDaLoja(lojaParam, body?.event as string, body?.payment as Record<string, unknown>))
+    }
+
     // Sem ASAAS_WEBHOOK_TOKEN configurado recusa tudo (antes aceitava qualquer
     // chamada — dava pra forjar PAYMENT_CONFIRMED e liberar loja de graça).
     const tokenOk = !!ASAAS_WEBHOOK_TOKEN && webhookToken === ASAAS_WEBHOOK_TOKEN
     if (!tokenOk && !isServiceRole) {
-      console.warn('Token inválido:', webhookToken)
+      console.warn('Token inválido')
       return json({ error: 'Unauthorized' }, 401)
     }
 

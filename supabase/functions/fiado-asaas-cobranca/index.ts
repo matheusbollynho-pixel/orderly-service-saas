@@ -5,6 +5,7 @@
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
+import { chaveAsaas, contaDoFiado } from '../_shared/asaasConta.ts'
 
 const sb = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -103,11 +104,12 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await sb
       .from('store_settings')
-      .select('asaas_api_key, company_name, asaas_acrescimo_parcelas')
+      .select('asaas_api_key, asaas_api_key_servicos, company_name, asaas_acrescimo_parcelas')
       .eq('id', fiado.store_id)
       .maybeSingle()
 
-    const apiKey = settings?.asaas_api_key ?? ''
+    // Fiado de OS cobra na conta de serviços (se a loja tiver); do Balcão/avulso, na principal
+    const apiKey = chaveAsaas(settings, contaDoFiado(fiado.origin_type))
     if (!apiKey) return json({ error: 'API Key do Asaas não configurada. Vá em Configurações → Loja.' }, 400)
 
     const balance = Math.max(

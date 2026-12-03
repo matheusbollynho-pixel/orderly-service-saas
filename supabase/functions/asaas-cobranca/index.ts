@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
+import { chaveAsaas } from '../_shared/asaasConta.ts'
 
 const AVISO_SERVICO_EM_ANDAMENTO = 'Serviço ainda não concluído: se for preciso incluir algo, o valor pode mudar.'
 
@@ -113,12 +114,13 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await supabase
       .from('store_settings')
-      .select('asaas_api_key, company_name, asaas_acrescimo_parcelas')
+      .select('asaas_api_key, asaas_api_key_servicos, company_name, asaas_acrescimo_parcelas')
       .eq('id', loja)
       .maybeSingle()
 
-    const apiKey: string = settings?.asaas_api_key ?? ''
-    if (!apiKey) return json({ error: 'API Key do Asaas nao configurada. Va em Configuracoes -> Loja.' }, 400)
+    // OS cobra na conta de serviços (se a loja tiver); venda do Balcão, na principal (peças)
+    const apiKey = chaveAsaas(settings, osDaLoja ? 'servicos' : 'pecas')
+    if (!apiKey) return json({ error: 'API Key do Asaas nao configurada. Va em Configuracoes -> Cobranca online.' }, 400)
 
     let clientName = client_name_override || 'Cliente'
     let clientPhone = client_phone_override || ''

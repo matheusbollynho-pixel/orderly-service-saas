@@ -19,6 +19,7 @@ import { ConfigFiscal } from '@/components/fiscal/ConfigFiscal';
 import { AVISO_LOJISTA_PADRAO, VARIAVEIS_AVISO_LOJISTA, montarAvisoLojista } from '../../supabase/functions/_shared/avisoLojista';
 import { toast } from 'sonner';
 import { TabelaJurosParcelas } from '@/components/cobranca/TabelaJurosParcelas';
+import { ContasAsaas } from '@/components/cobranca/ContasAsaas';
 
 type MessageKey = 'whatsapp_confirmation_template' | 'whatsapp_satisfaction_template' | 'whatsapp_birthday_template' | 'whatsapp_balcao_followup_template' | 'whatsapp_lojista_aviso_template';
 
@@ -159,7 +160,6 @@ export default function ConfigToolsPage() {
   const [servicosRazao, setServicosRazao] = useState('');
   const [aiEnabled, setAiEnabled] = useState(true);
   const [aiNotes, setAiNotes] = useState('');
-  const [asaasApiKey, setAsaasApiKey] = useState('');
   const [instagramUrl, setInstagramUrl] = useState('');
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
   const [openingHours, setOpeningHours] = useState('');
@@ -194,7 +194,6 @@ export default function ConfigToolsPage() {
       setServicosRazao((settings as { servicos_razao_social?: string | null }).servicos_razao_social || '');
       setAiEnabled(settings.ai_enabled ?? true);
       setAiNotes(settings.ai_notes || '');
-      setAsaasApiKey((settings as any).asaas_api_key || '');
       setInstagramUrl(settings.instagram_url || '');
       setGoogleMapsUrl(settings.google_maps_url || '');
       setOpeningHours(settings.opening_hours || '');
@@ -637,24 +636,7 @@ export default function ConfigToolsPage() {
 
         {/* ABA COBRANÇA ONLINE (Asaas) */}
         <TabsContent value="cobranca" className="space-y-4">
-          <div className="border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
-            <p className="text-sm font-semibold text-neutral-200">Asaas: link de cobrança (PIX / boleto / cartão)</p>
-            <div className="space-y-1">
-              <label className="text-xs text-neutral-400 font-medium">Chave de API do Asaas</label>
-              <input
-                type="password"
-                value={asaasApiKey}
-                onChange={e => setAsaasApiKey(e.target.value)}
-                placeholder="$aact_..."
-                className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200"
-              />
-            </div>
-            <p className="text-xs text-neutral-500">Usada nos botões de cobrança online da OS, do Balcão e do Fiado. Encontre no painel do Asaas em Minha Conta → Integrações.</p>
-            <Button className="w-full" disabled={saving}
-              onClick={() => saveSettings({ asaas_api_key: asaasApiKey || null } as Partial<StoreSettings>)}>
-              {saving ? 'Salvando...' : 'Salvar chave'}
-            </Button>
-          </div>
+          <ContasAsaas />
           <TabelaJurosParcelas />
         </TabsContent>
 

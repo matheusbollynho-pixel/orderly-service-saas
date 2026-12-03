@@ -103,3 +103,6 @@ verify_jwt = false
 
 [functions.melhor-envio-frete]
 verify_jwt = false
+
+[functions.asaas-conectar]
+verify_jwt = false

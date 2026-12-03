@@ -45,6 +45,7 @@ import {
 import { sendWhatsAppText, sendWhatsAppLocation, normalizeBrPhone, type StoreWhatsAppConfig } from '../_shared/whatsapp.ts';
 import { logAiUsage, checkAiBudget } from '../_shared/aiUsage.ts';
 import { pareceMensagemAutomatica, repeticaoDeRobo } from '../_shared/mensagemRobo.ts';
+import { chaveAsaas } from '../_shared/asaasConta.ts';
 
 // ============================================================
 // CONFIGURAÇÕES
@@ -595,7 +596,7 @@ Responda o cliente direto no WhatsApp da loja.`,
           return { sucesso: false, erro: 'valor_minimo', mensagem: 'O valor mínimo para PIX é R$ 5,00. Para valores menores, o pagamento deve ser feito presencialmente.' };
         }
         const store = await buscarStoreSettings(sb, storeId);
-        const asaasApiKey = store.asaas_api_key || '';
+        const asaasApiKey = chaveAsaas(store, 'servicos'); // Pix de OS: conta de serviços, se a loja tiver
         if (!asaasApiKey) return { sucesso: false, erro: 'Chave Asaas não configurada' };
 
         const ASAAS_URL = 'https://api.asaas.com/v3';
@@ -1180,7 +1181,8 @@ Deno.serve(async (req) => {
       // Interceptamos: NUNCA cair no Claude para PIX — respondemos diretamente com sucesso ou erro
       const store2 = await buscarStoreSettings(sb, resolvedStoreId);
       const clientName = ctx.client_name || 'Cliente';
-      const asaasApiKey = store2.asaas_api_key || Deno.env.get('ASAAS_API_KEY') || '';
+      // Pix de OS: conta de serviços da loja (ou a principal). Nunca a chave do SpeedSeek — o dinheiro iria para a conta errada.
+      const asaasApiKey = chaveAsaas(store2, 'servicos');
 
       if (!asaasApiKey) {
         const msgErro = 'Não consegui gerar o PIX agora. Por favor, pague na retirada ou tente mais tarde 🙏';
