@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
-import { chaveAsaas, silenciarClienteAsaas } from '../_shared/asaasConta.ts'
+import { chaveAsaas, type ContaAsaas } from '../_shared/asaasConta.ts'
+import { baseDaOS, baseDoBalcao, dividirCobranca, MINIMO_ASAAS, temDuasContas } from '../_shared/asaasDivisao.ts'
+import { criarCobrancas, NOME_CONTA } from '../_shared/asaasCobrar.ts'
 
 const AVISO_SERVICO_EM_ANDAMENTO = 'Serviço ainda não concluído: se for preciso incluir algo, o valor pode mudar.'
 
@@ -18,76 +19,32 @@ function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
 }
 
-function onlyDigits(v: string) {
-  return v?.replace(/\D/g, '') || ''
-}
-
-const ASAAS_URL = 'https://api.asaas.com/v3'
-
-async function asaasRequest(apiKey: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${ASAAS_URL}${path}`, {
-    method,
-    headers: {
-      'access_token': apiKey,
-      'Content-Type': 'application/json',
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  const data = await res.json()
-  if (!res.ok) throw new Error(data?.errors?.[0]?.description || JSON.stringify(data))
-  return data
-}
-
-async function findOrCreateCustomer(apiKey: string, name: string, phone: string, cpf: string | null, externalRef: string) {
-  const cpfClean = onlyDigits(cpf || '')
-  const phoneClean = onlyDigits(phone || '')
-
-  // Busca por CPF primeiro — garante que o cliente no Asaas tem CPF
-  if (cpfClean.length === 11) {
-    const found = await asaasRequest(apiKey, 'GET', `/customers?cpfCnpj=${cpfClean}&limit=1`).catch(() => null)
-    if (found?.data?.length > 0) return found.data[0].id
-  }
-
-  // Busca por externalReference
-  if (externalRef) {
-    const found = await asaasRequest(apiKey, 'GET', `/customers?externalReference=${externalRef}&limit=1`).catch(() => null)
-    if (found?.data?.length > 0) {
-      const c = found.data[0]
-      // Se o cliente foi criado sem CPF e agora temos um, atualiza
-      if (cpfClean.length === 11 && !c.cpfCnpj) {
-        await asaasRequest(apiKey, 'PUT', `/customers/${c.id}`, { cpfCnpj: cpfClean }).catch(() => null)
-      }
-      return c.id
-    }
-  }
-
-  const payload: Record<string, string> = {
-    name: name || 'Cliente',
-    mobilePhone: phoneClean,
-  }
-  if (cpfClean.length === 11) payload.cpfCnpj = cpfClean
-  if (externalRef) payload.externalReference = externalRef
-
-  const created = await asaasRequest(apiKey, 'POST', '/customers', payload)
-  return created.id
-}
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
 
   try {
-    // Login obrigatório: a loja vem do usuário logado, nunca do pedido (antes, qualquer um com o id criava cobrança)
+    // Login obrigatório: a loja vem do usuário logado, nunca do pedido (antes, qualquer um com o id criava cobrança).
+    // Exceção: chamada interna do servidor (IA de atendimento), com a chave do servidor e o store_id no corpo.
     const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim()
     if (!token) return json({ error: 'Não autorizado' }, 401)
-    const { data: quem } = await supabase.auth.getUser(token)
-    if (!quem?.user) return json({ error: 'Não autorizado' }, 401)
-    const comoUsuario = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
-      global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false },
-    })
-    const { data: loja } = await comoUsuario.rpc('get_my_store_id')
-    if (!loja) return json({ error: 'Usuário sem loja' }, 403)
+    const interno = token === Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+    const corpo = await req.json()
+    let loja: string | null = null
+    if (interno) {
+      loja = /^[0-9a-f-]{36}$/i.test(String(corpo.store_id ?? '')) ? String(corpo.store_id) : null
+      if (!loja) return json({ error: 'store_id obrigatorio' }, 400)
+    } else {
+      const { data: quem } = await supabase.auth.getUser(token)
+      if (!quem?.user) return json({ error: 'Não autorizado' }, 401)
+      const comoUsuario = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+        global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false },
+      })
+      const { data } = await comoUsuario.rpc('get_my_store_id')
+      loja = (data as string | null) ?? null
+      if (!loja) return json({ error: 'Usuário sem loja' }, 403)
+    }
 
-    const body = await req.json()
+    const body = corpo
     const order_id: string = body.order_id
     const billing_type: string = body.billing_type ?? 'UNDEFINED'
     const due_days: number = body.due_days ?? 3
@@ -118,7 +75,7 @@ Deno.serve(async (req) => {
       .eq('id', loja)
       .maybeSingle()
 
-    // OS cobra na conta de serviços (se a loja tiver); venda do Balcão, na principal (peças)
+    // Loja sem nenhuma chave não cobra (qual conta recebe cada parte é decidido mais abaixo)
     const apiKey = chaveAsaas(settings, osDaLoja ? 'servicos' : 'pecas')
     if (!apiKey) return json({ error: 'API Key do Asaas nao configurada. Va em Configuracoes -> Cobranca online.' }, 400)
 
@@ -180,53 +137,59 @@ Deno.serve(async (req) => {
 
     if (pending <= 0) return json({ error: 'Sem saldo pendente' }, 400)
 
-    const customerId = await findOrCreateCustomer(apiKey, clientName, clientPhone, cpf, order_id)
-    // Sem notificação paga do Asaas (o link já vai pelo WhatsApp da loja), a menos que a loja ligue
-    if (!settings?.asaas_notificar_cliente) await silenciarClienteAsaas(apiKey, customerId)
+    // Quanto vai para cada conta. Loja com duas contas (serviço x peças): o dinheiro de uma nunca cai na outra,
+    // então OS/venda com serviço e peça vira DUAS cobranças. Loja com uma conta: uma cobrança, como sempre.
+    let partes: { conta: ContaAsaas; valor: number }[]
+    const avisos: string[] = []
+    if (temDuasContas(settings)) {
+      const base = osDaLoja ? await baseDaOS(supabase, order_id) : await baseDoBalcao(supabase, order_id)
+      if (base.totalServ + base.totalPecas <= 0) {
+        return json({ error: 'Sem itens lançados: não dá para saber o que é serviço e o que é peça. Lance os itens antes de cobrar.' }, 400)
+      }
+      const d = dividirCobranca(base, pending)
+      partes = (['servicos', 'pecas'] as ContaAsaas[]).map((c) => ({ conta: c, valor: d[c] })).filter((x) => x.valor > 0.004)
+      for (const x of partes.filter((x) => x.valor < MINIMO_ASAAS)) {
+        avisos.push(`R$ ${x.valor.toFixed(2)} de ${NOME_CONTA[x.conta]} fica para receber na loja: o Asaas não aceita cobrança abaixo de R$ ${MINIMO_ASAAS},00.`)
+      }
+      partes = partes.filter((x) => x.valor >= MINIMO_ASAAS)
+      if (!partes.length) return json({ error: avisos[0] ?? 'Sem saldo pendente' }, 400)
+    } else {
+      partes = [{ conta: osDaLoja ? 'servicos' : 'pecas', valor: pending }]
+    }
 
     const dueDate = new Date()
     dueDate.setDate(dueDate.getDate() + due_days)
-    const dueDateStr = dueDate.toISOString().split('T')[0]
 
-    // Juros repassados: soma o acréscimo da loja e marca o valor-base na descrição (o aviso de
-    // pagamento registra na OS/nota só a parte dela)
-    let valorCobrado = parseFloat(pending.toFixed(2))
     let descricao = `Nota #${order_id.slice(0, 8)} - ${settings?.company_name || 'Loja'}`
     if (servicoEmAndamento) descricao += ` · ${AVISO_SERVICO_EM_ANDAMENTO}`
-    if (repassar_juros && billing_type === 'CREDIT_CARD' && installment_count > 1) {
-      const pct = acrescimoParcela(settings?.asaas_acrescimo_parcelas, installment_count)
-      if (pct == null) return json({ error: `Configure o acréscimo de ${installment_count}x em Configurações > Cobrança online.` }, 400)
-      valorCobrado = valorComJuros(pending, pct)
-      descricao = `${descricao} · ${marcaJuros(pending, valorCobrado)}`
-    }
-
-    const chargePayload: Record<string, unknown> = {
-      customer: customerId,
+    const r = await criarCobrancas({
+      settings: settings ?? {},
+      partes,
+      cliente: { nome: clientName, telefone: clientPhone, cpf, referencia: order_id },
       billingType: billing_type,
-      value: valorCobrado,
-      dueDate: dueDateStr,
-      description: descricao,
+      dueDate: dueDate.toISOString().split('T')[0],
+      parcelas: installment_count,
+      repassarJuros: repassar_juros,
+      descricao,
       externalReference: order_id,
-      postalService: false,
-      sendPaymentByPostalService: false,
-    }
+    })
+    const cobrancas = r.cobrancas
+    avisos.push(...r.avisos)
+    if (!cobrancas.length) return json({ error: avisos.join(' ') || 'Não consegui gerar a cobrança.' }, 500)
 
-    if (billing_type === 'CREDIT_CARD' && installment_count > 1) {
-      chargePayload.installmentCount = installment_count
-      chargePayload.installmentValue = parseFloat((valorCobrado / installment_count).toFixed(2))
-    }
-
-    const charge = await asaasRequest(apiKey, 'POST', '/payments', chargePayload)
-
+    const primeira = cobrancas[0]
     return json({
       ok: true,
-      charge_id: charge.id,
-      value: charge.value,
-      due_date: charge.dueDate,
-      invoice_url: charge.invoiceUrl,
-      bank_slip_url: charge.bankSlipUrl || null,
-      pix_qr_code: charge.pixQrCodeId || null,
-      status: charge.status,
+      // Campos de sempre (primeira cobrança) para telas antigas; `cobrancas` traz todas
+      charge_id: primeira.charge_id,
+      value: parseFloat(cobrancas.reduce((s, c) => s + c.valor, 0).toFixed(2)),
+      due_date: primeira.due_date,
+      invoice_url: primeira.invoice_url,
+      bank_slip_url: primeira.bank_slip_url,
+      pix_qr_code: primeira.pix_qr_code,
+      status: primeira.status,
+      cobrancas,
+      avisos,
     })
 
   } catch (err) {

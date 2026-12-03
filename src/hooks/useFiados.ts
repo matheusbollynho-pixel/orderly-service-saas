@@ -1,3 +1,4 @@
+import type { RespostaCobranca } from '@/lib/cobrancasAsaas';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
@@ -10,6 +11,8 @@ export interface FiadoItem {
   qty: number;
   value: number;
   inventory_product_id?: string;
+  /** Item é serviço (loja com duas contas Asaas: serviço é cobrado na conta de serviços) */
+  servico?: boolean;
 }
 
 export interface FiadoPayment {
@@ -51,6 +54,8 @@ export interface Fiado {
   next_reminder_at?: string;
   asaas_payment_id?: string;
   asaas_payment_url?: string;
+  /** Loja com duas contas Asaas: cobranças abertas, uma por conta */
+  asaas_cobrancas?: { conta: 'servicos' | 'pecas'; valor: number; charge_id?: string; invoice_url: string | null }[] | null;
   notes?: string;
   created_at: string;
   updated_at: string;
@@ -288,10 +293,12 @@ export function useFiados() {
     fiado_id: string,
     billing_type: 'PIX' | 'BOLETO' | 'CREDIT_CARD',
     cartao?: { parcelas: number; repassarJuros: boolean },
+    valor?: number,
   ) => {
     const { data, error } = await supabase.functions.invoke('fiado-asaas-cobranca', {
       body: {
         fiado_id, billing_type,
+        ...(valor && valor > 0 ? { valor } : {}),
         ...(billing_type === 'CREDIT_CARD' && cartao
           ? { installment_count: cartao.parcelas, repassar_juros: cartao.repassarJuros && cartao.parcelas > 1 }
           : {}),
@@ -310,9 +317,11 @@ export function useFiados() {
       return null;
     }
 
-    toast.success(`Cobrança ${billing_type === 'CREDIT_CARD' ? 'no cartão' : billing_type} gerada!`);
+    const n = Array.isArray(data.cobrancas) ? data.cobrancas.length : 1;
+    toast.success(n > 1 ? `Duas cobranças ${billing_type === 'CREDIT_CARD' ? 'no cartão' : billing_type} geradas (serviço e peças).` : `Cobrança ${billing_type === 'CREDIT_CARD' ? 'no cartão' : billing_type} gerada!`);
+    for (const a of (data.avisos ?? []) as string[]) toast.warning(a, { duration: 12000 });
     await load();
-    return data as { invoice_url: string; bank_slip_url?: string; value: number; parcelas?: number; due_date: string; charge_id: string };
+    return data as RespostaCobranca & { invoice_url: string; bank_slip_url?: string; value: number; parcelas?: number; due_date: string; charge_id: string };
   };
 
   return { fiados, loading, createFiado, addPayment, updateStatus, deleteFiado, sendReminder, createAsaasCharge, reload: load };

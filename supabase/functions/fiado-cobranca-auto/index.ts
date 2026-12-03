@@ -184,9 +184,12 @@ async function processarFiados(): Promise<void> {
         4: `*NOTIFICAÇÃO EXTRAJUDICIAL*\n\nPrezado(a) ${fiado.client_name},\n\nV.Sa. encontra-se em débito com a *${storeName}* no valor de *R$ ${totalOwed}*, vencido em ${fiado.due_date}.\n\nCaso não ocorra o pagamento em *48 horas*, seu nome será encaminhado ao *SERASA/SPC* e o crédito será remetido ao setor jurídico para propositura de ação de cobrança.\n\nRegularize sua situação imediatamente.`,
       }
 
-      // Gerar/reutilizar link PIX Asaas para incluir na mensagem
-      let paymentLink: string | null = fiado.asaas_payment_url || null
-      if (!paymentLink) {
+      // Gerar/reutilizar link PIX Asaas para incluir na mensagem.
+      // Loja com duas contas (serviço x peças): podem ser DOIS links, cada um na sua conta.
+      type Cob = { conta?: string; valor?: number; invoice_url?: string | null }
+      let cobs: Cob[] = Array.isArray(fiado.asaas_cobrancas) ? fiado.asaas_cobrancas as Cob[] : []
+      if (!cobs.length && fiado.asaas_payment_url) cobs = [{ invoice_url: fiado.asaas_payment_url }]
+      if (!cobs.length) {
         try {
           const supabaseUrl = Deno.env.get('SUPABASE_URL') || ''
           const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || ''
@@ -196,15 +199,19 @@ async function processarFiados(): Promise<void> {
             body: JSON.stringify({ fiado_id: fiado.id, billing_type: 'PIX' }),
           })
           const data = await res.json()
-          if (data.ok && data.invoice_url) paymentLink = data.invoice_url
+          if (data.ok) cobs = Array.isArray(data.cobrancas) && data.cobrancas.length ? data.cobrancas : [{ invoice_url: data.invoice_url }]
         } catch (e) {
           console.warn(`⚠️ Não foi possível gerar link Asaas para ${fiado.client_name}:`, e)
         }
       }
+      cobs = cobs.filter((c) => c.invoice_url)
 
-      const linkSuffix = paymentLink
-        ? `\n\n💳 *Pague agora via PIX:*\n${paymentLink}`
-        : ''
+      const linkSuffix = cobs.length > 1
+        ? `\n\n💳 *Pague agora via PIX* (serviço e peças são recebidos em contas separadas, por isso são 2 pagamentos):\n` +
+          cobs.map((c) => `*${c.conta === 'servicos' ? 'Serviço' : 'Peças'}* (R$ ${Number(c.valor ?? 0).toFixed(2).replace('.', ',')}): ${c.invoice_url}`).join('\n')
+        : cobs.length === 1
+          ? `\n\n💳 *Pague agora via PIX:*\n${cobs[0].invoice_url}`
+          : ''
 
       const message = (messages[level] || messages[1]) + linkSuffix
 

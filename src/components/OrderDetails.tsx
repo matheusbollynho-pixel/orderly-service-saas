@@ -82,6 +82,7 @@ import { useExecutarEtapa } from '@/components/oficina/useExecutarEtapa';
 import { SeloPago } from '@/components/oficina/SeloPago';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { linksDaCobranca, textoDosLinks, type RespostaCobranca } from '@/lib/cobrancasAsaas';
 
 interface OrderDetailsProps {
   order: ServiceOrder;
@@ -351,7 +352,7 @@ export function OrderDetails({
   }));
   const [asaasLoading, setAsaasLoading] = useState(false);
   const [asaasAmount, setAsaasAmount] = useState<string>('');
-  const [asaasResult, setAsaasResult] = useState<{ invoice_url?: string; error?: string } | null>(null);
+  const [asaasResult, setAsaasResult] = useState<(RespostaCobranca & { error?: string }) | null>(null);
   const [asaasCopied, setAsaasCopied] = useState(false);
   const [asaasInstallments, setAsaasInstallments] = useState(1);
   const [asaasCpf, setAsaasCpf] = useState(() => {
@@ -643,7 +644,9 @@ export function OrderDetails({
         const body = await (error as any)?.context?.json?.().catch(() => null);
         throw new Error(body?.error || error.message || 'Erro desconhecido');
       }
-      setAsaasResult({ invoice_url: data.invoice_url });
+      setAsaasResult(data as RespostaCobranca);
+      // Loja com duas contas: parte que não deu para cobrar (abaixo do mínimo, falha numa das contas)
+      for (const a of (data as RespostaCobranca)?.avisos ?? []) toast.warning(a, { duration: 12000 });
     } catch (e: Error | unknown) {
       setAsaasResult({ error: (e as Error)?.message || 'Erro ao gerar cobrança' });
     } finally {
@@ -652,8 +655,9 @@ export function OrderDetails({
   };
 
   const handleCobrarAsaasCopy = () => {
-    if (!asaasResult?.invoice_url) return;
-    navigator.clipboard.writeText(asaasResult.invoice_url);
+    const texto = textoDosLinks(asaasResult);
+    if (!texto) return;
+    navigator.clipboard.writeText(texto);
     setAsaasCopied(true);
     setTimeout(() => setAsaasCopied(false), 2000);
   };
@@ -750,11 +754,12 @@ export function OrderDetails({
   };
 
   const handleCobrarAsaasWhatsApp = async () => {
-    if (!asaasResult?.invoice_url || !order.client_phone) return;
+    const links = textoDosLinks(asaasResult);
+    if (!links || !order.client_phone) return;
     const phone = order.client_phone.replace(/\D/g, '');
     // Moto ainda na oficina: avisa que o valor pode mudar se precisar incluir algo
     const aviso = ['fila', 'servico', 'peca'].includes(etapa) ? '\n\n⚠️ O serviço ainda não foi concluído: se for preciso incluir algo, o valor pode mudar.' : '';
-    const msg = `Olá${order.client_name ? ', ' + order.client_name.split(' ')[0] : ''}! 👋\n\nSegue o link para pagamento da sua OS:\n\n${asaasResult.invoice_url}${aviso}\n\n_${storeSettings?.company_name || 'Oficina'}_`;
+    const msg = `Olá${order.client_name ? ', ' + order.client_name.split(' ')[0] : ''}! 👋\n\n${linksDaCobranca(asaasResult).length > 1 ? 'Seguem os links' : 'Segue o link'} para pagamento da sua OS:\n\n${links}${aviso}\n\n_${storeSettings?.company_name || 'Oficina'}_`;
     await sendWhatsAppText({ phone, text: msg, store_id: order.store_id });
   };
 
@@ -2344,7 +2349,12 @@ const renderDeliverySection = () => {
                   )}
                   {asaasResult?.invoice_url && (
                     <div className="p-2 bg-muted/30 rounded-lg space-y-2">
-                      <p className="text-xs text-muted-foreground break-all">{asaasResult.invoice_url}</p>
+                      {linksDaCobranca(asaasResult).map((l) => (
+                        <p key={l.url} className="text-xs text-muted-foreground break-all">
+                          {l.rotulo && <span className="font-semibold text-foreground">{l.rotulo} · R$ {(l.valor ?? 0).toFixed(2)} (conta de {l.rotulo === 'Serviço' ? 'serviços' : 'peças'}): </span>}
+                          {l.url}
+                        </p>
+                      ))}
                       <div className="flex gap-2">
                         <Button size="sm" variant="outline" className="gap-1 text-xs h-7" onClick={handleCobrarAsaasCopy}>
                           {asaasCopied ? <CheckCheck className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}

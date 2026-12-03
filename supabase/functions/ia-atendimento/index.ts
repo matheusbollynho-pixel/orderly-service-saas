@@ -45,7 +45,25 @@ import {
 import { sendWhatsAppText, sendWhatsAppLocation, normalizeBrPhone, type StoreWhatsAppConfig } from '../_shared/whatsapp.ts';
 import { logAiUsage, checkAiBudget } from '../_shared/aiUsage.ts';
 import { pareceMensagemAutomatica, repeticaoDeRobo } from '../_shared/mensagemRobo.ts';
-import { chaveAsaas, silenciarClienteAsaas } from '../_shared/asaasConta.ts';
+import { silenciarClienteAsaas } from '../_shared/asaasConta.ts';
+import { baseDaOS, baseDoFiado, chaveDaOS, dividirCobranca, lerValorPix, temDuasContas } from '../_shared/asaasDivisao.ts';
+
+// Loja com duas contas Asaas (serviço x peças): os Pix da OS saem pela mesma função das telas, que divide
+// o valor e cobra cada parte na sua conta. Devolve as cobranças (link + copia e cola) e avisos.
+async function cobrarOSemDuasContas(storeId: string, osId: string, valor: number, nome: string, telefone: string, cpf: string | null) {
+  const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/asaas-cobranca`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}` },
+    body: JSON.stringify({
+      store_id: storeId, order_id: osId, billing_type: 'PIX', amount: valor,
+      client_name: nome || undefined, client_phone: telefone || undefined, client_cpf: cpf || undefined,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || 'Erro ao gerar os Pix');
+  return data as { value: number; avisos: string[]; cobrancas: { conta: string; valor: number; invoice_url: string | null; pix_copia_cola: string | null }[] };
+}
+const brlZap = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
 
 // ============================================================
 // CONFIGURAÇÕES
@@ -304,11 +322,12 @@ const TOOLS = [
   },
   {
     name: 'gerar_link_pagamento_fiado',
-    description: 'Gera um link PIX via Asaas para o cliente pagar o débito/fiado. Chamar SOMENTE após consultar_fiado confirmar que há débito em aberto e o cliente confirmar que quer pagar.',
+    description: 'Gera um link PIX via Asaas para o cliente pagar o débito/fiado. Chamar SOMENTE após consultar_fiado confirmar que há débito em aberto e o cliente confirmar que quer pagar. Se consultar_fiado trouxer `pagamento_em_duas_contas`, ANTES de chamar explique que serviço e peças são recebidos em contas separadas (o total sai em 2 Pix; um pagamento parcial abate primeiro das peças e, se couber nelas, é 1 Pix só) e pergunte se quer pagar o total ou só uma parte (use `valor`). Se a resposta trouxer 2 links, mande os dois, cada um com o seu nome.',
     input_schema: {
       type: 'object',
       properties: {
         fiado_id: { type: 'string', description: 'ID do fiado retornado por consultar_fiado' },
+        valor: { type: 'number', description: 'Opcional: quanto o cliente quer pagar agora, se for só uma parte. Vazio = o saldo todo.' },
       },
       required: ['fiado_id'],
     },
@@ -576,7 +595,23 @@ Responda o cliente direto no WhatsApp da loja.`,
         vencimento: f.due_date,
         status: f.status,
         link_existente: f.asaas_payment_url || null,
+        // Loja com duas contas (serviço x peças): o fiado pode ter 2 links abertos
+        ...(Array.isArray(f.asaas_cobrancas) && f.asaas_cobrancas.length > 1
+          ? { links_existentes: f.asaas_cobrancas.map((c) => ({ parte: c.conta === 'servicos' ? 'Serviço' : 'Peças', valor: c.valor, link: c.invoice_url })) }
+          : {}),
       }));
+      // Duas contas: quanto do fiado principal é serviço e quanto é peça (a IA explica antes de gerar)
+      let duasContas: Record<string, unknown> = {};
+      const lojaFiado = await buscarStoreSettings(sb, storeId);
+      if (temDuasContas(lojaFiado)) {
+        const { data: fRow } = await sb.from('fiados').select('origin_type, origin_id, original_amount, interest_accrued, items').eq('id', principal.id).maybeSingle();
+        if (fRow) {
+          const d = dividirCobranca(await baseDoFiado(sb, principal.id, fRow), null);
+          if (d.servicos > 0 && d.pecas > 0) {
+            duasContas = { pagamento_em_duas_contas: { servico: d.servicos, pecas: d.pecas, instrucao: 'Serviço e peças são recebidos em contas diferentes: o total sai em 2 Pix (um de cada); pagando só uma parte, abate primeiro das peças e pode ser 1 Pix só. Explique isso e pergunte se o cliente quer pagar o total ou só uma parte antes de gerar.' } };
+          }
+        }
+      }
       return {
         encontrado: true,
         client_name: principal.client_name,
@@ -584,6 +619,7 @@ Responda o cliente direto no WhatsApp da loja.`,
         total_aberto,
         fiado_id: principal.id,
         debitos,
+        ...duasContas,
         ...(soResumo ? { detalhe_bloqueado: true, aviso: 'Encontrado só pelo CPF, de um número diferente do cadastro. Mostre apenas data, valor, saldo e vencimento de cada débito, SEM itens e SEM pagamentos, e diga que o detalhe completo é enviado só para o WhatsApp cadastrado.' } : {}),
       };
     }
@@ -596,7 +632,18 @@ Responda o cliente direto no WhatsApp da loja.`,
           return { sucesso: false, erro: 'valor_minimo', mensagem: 'O valor mínimo para PIX é R$ 5,00. Para valores menores, o pagamento deve ser feito presencialmente.' };
         }
         const store = await buscarStoreSettings(sb, storeId);
-        const asaasApiKey = chaveAsaas(store, 'servicos'); // Pix de OS: conta de serviços, se a loja tiver
+        // Pix de OS: conta certa (serviço x peças). OS com os dois numa loja de duas contas: não gera aqui.
+        const { chave: asaasApiKey, misturada } = await chaveDaOS(sb, input.os_id as string, store);
+        if (misturada) {
+          // Serviço e peças em contas separadas: 2 Pix, cada um na sua conta
+          const data = await cobrarOSemDuasContas(storeId as string, input.os_id as string, Number(input.valor), String(input.client_name || ''), String(input.client_phone || ''), null);
+          return {
+            sucesso: true, dividido: true,
+            cobrancas: data.cobrancas.map((c) => ({ parte: c.conta === 'servicos' ? 'Serviço' : 'Peças', valor: c.valor, link: c.invoice_url, pix_copia_cola: c.pix_copia_cola })),
+            avisos: data.avisos,
+            instrucao: 'Explique que serviço e peças são recebidos em contas diferentes, por isso são 2 Pix, e mande os dois (link e copia e cola de cada um, com o nome da parte).',
+          };
+        }
         if (!asaasApiKey) return { sucesso: false, erro: 'Chave Asaas não configurada' };
 
         const ASAAS_URL = 'https://api.asaas.com/v3';
@@ -665,11 +712,19 @@ Responda o cliente direto no WhatsApp da loja.`,
         const res = await fetch(`${supabaseUrl}/functions/v1/fiado-asaas-cobranca`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${serviceKey}` },
-          body: JSON.stringify({ fiado_id: input.fiado_id, billing_type: 'PIX' }),
+          body: JSON.stringify({ fiado_id: input.fiado_id, billing_type: 'PIX', ...(Number(input.valor) > 0 ? { valor: Number(input.valor) } : {}) }),
         });
         const data = await res.json();
         if (!res.ok || !data.ok) return { sucesso: false, erro: data.error || 'Erro ao gerar link' };
-        return { sucesso: true, link: data.invoice_url, valor: data.value, vencimento: data.due_date };
+        const cobs = Array.isArray(data.cobrancas) ? data.cobrancas as { conta: string; valor: number; invoice_url: string; pix_copia_cola?: string | null }[] : [];
+        if (cobs.length > 1) {
+          return {
+            sucesso: true, dividido: true, valor: data.value, vencimento: data.due_date, avisos: data.avisos ?? [],
+            links: cobs.map((c) => ({ parte: c.conta === 'servicos' ? 'Serviço' : 'Peças', valor: c.valor, link: c.invoice_url, pix_copia_cola: c.pix_copia_cola ?? null })),
+            instrucao: 'Explique que serviço e peças são recebidos em contas diferentes, por isso são 2 Pix, e mande os dois links, cada um com o nome da parte.',
+          };
+        }
+        return { sucesso: true, link: data.invoice_url, valor: data.value, vencimento: data.due_date, avisos: data.avisos ?? [] };
       } catch (e) {
         return { sucesso: false, erro: String(e) };
       }
@@ -1174,7 +1229,26 @@ Deno.serve(async (req) => {
     // ----------------------------------------------------------
     // 5.4 Intercept direto: cliente quer pagar via PIX e já temos OS em contexto
     // ----------------------------------------------------------
-    const querPix = /\bpix\b|quero pagar|pagar agora|via pix|gerar pix|link.*pag|pag.*link/i.test(text) || state === 'aguardando_cpf_pix';
+    // 5.3b Aguardando o valor do Pix (OS com serviço e peças em contas separadas: "tudo" ou quanto quer pagar)
+    let valorPixRespondido = false;
+    if (state === 'aguardando_valor_pix') {
+      const v = lerValorPix(text, Number(ctx.pix_total_duas_contas ?? ctx.os_total_pendente) || 0);
+      if (v !== null && v >= 5) {
+        ctx.pix_valor_escolhido = v;
+        valorPixRespondido = true;
+      } else if (v !== null) {
+        const msgMin = 'O valor mínimo para pagar pelo Pix é R$ 5,00. Me diga *tudo* ou um valor a partir de R$ 5,00 😊';
+        await enviarMensagem(normalizeBrPhone(phone), msgMin, resolvedStoreId);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      } else {
+        // Falou de outra coisa: sai do pedido de valor e segue o atendimento normal
+        state = 'identificado';
+        ctx.pix_valor_escolhido = undefined;
+        await saveConversationState(sb, phone, 'identificado', ctx, resolvedStoreId);
+      }
+    }
+
+    const querPix = /\bpix\b|quero pagar|pagar agora|via pix|gerar pix|link.*pag|pag.*link/i.test(text) || state === 'aguardando_cpf_pix' || valorPixRespondido;
     const osIdCtx = ctx.os_id;
     const osValorPendente = ctx.os_total_pendente;
 
@@ -1182,10 +1256,22 @@ Deno.serve(async (req) => {
       // Interceptamos: NUNCA cair no Claude para PIX — respondemos diretamente com sucesso ou erro
       const store2 = await buscarStoreSettings(sb, resolvedStoreId);
       const clientName = ctx.client_name || 'Cliente';
-      // Pix de OS: conta de serviços da loja (ou a principal). Nunca a chave do SpeedSeek — o dinheiro iria para a conta errada.
-      const asaasApiKey = chaveAsaas(store2, 'servicos');
+      // Pix de OS: conta certa da loja (serviço x peças). Nunca a chave do SpeedSeek — o dinheiro iria para a conta errada.
+      const { chave: asaasApiKey, misturada } = await chaveDaOS(sb, osIdCtx as string, store2);
 
-      if (!asaasApiKey) {
+      // Serviço e peças em contas separadas: antes de gerar, explica e pergunta quanto quer pagar
+      if (misturada && (ctx.pix_valor_escolhido === undefined || ctx.pix_valor_escolhido === null)) {
+        const d = dividirCobranca(await baseDaOS(sb, osIdCtx as string), null);
+        const totalDuas = Math.round((d.servicos + d.pecas) * 100) / 100;
+        ctx.pix_total_duas_contas = totalDuas;
+        const msgValor = `Essa OS tem serviço e peças, e cada parte é recebida numa conta diferente:\n\n• Peças: *${brlZap(d.pecas)}*\n• Serviço: *${brlZap(d.servicos)}*\n*Total: ${brlZap(totalDuas)}*\n\nPagando o total, vão *2 Pix* (um das peças e um do serviço). Se quiser pagar só uma parte, ela abate primeiro das peças e pode ser 1 Pix só.\n\nQuer pagar o total agora? Responda *tudo* ou me diga o valor que quer pagar (ex.: 100).`;
+        await enviarMensagem(normalizeBrPhone(phone), msgValor, resolvedStoreId);
+        ctx.history = [...(ctx.history || []), { role: 'user' as const, text }, { role: 'assistant' as const, text: msgValor }].slice(-16);
+        await saveConversationState(sb, phone, 'aguardando_valor_pix', ctx, resolvedStoreId);
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+
+      if (!asaasApiKey && !misturada) {
         const msgErro = 'Não consegui gerar o PIX agora. Por favor, pague na retirada ou tente mais tarde 🙏';
         await enviarMensagem(normalizeBrPhone(phone), msgErro, resolvedStoreId);
         ctx.history = [...(ctx.history || []), { role: 'user' as const, text }, { role: 'assistant' as const, text: msgErro }].slice(-16);
@@ -1225,6 +1311,31 @@ Deno.serve(async (req) => {
           await enviarMensagem(normalizeBrPhone(phone), msgCpf, resolvedStoreId);
           ctx.history = [...(ctx.history || []), { role: 'user' as const, text }, { role: 'assistant' as const, text: msgCpf }].slice(-16);
           await saveConversationState(sb, phone, 'aguardando_cpf_pix', ctx, resolvedStoreId);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+
+        if (misturada) {
+          const valorEscolhido = Number(ctx.pix_valor_escolhido) || osValorPendente;
+          const data = await cobrarOSemDuasContas(resolvedStoreId as string, osIdCtx as string, valorEscolhido, clientName, phoneClean, cpfCliente);
+          const nome = (c: { conta: string }) => (c.conta === 'servicos' ? 'Serviço' : 'Peças');
+          let msg = data.cobrancas.length > 1
+            ? `✅ Pix gerados! Como serviço e peças são recebidos em contas diferentes, são *2 pagamentos*:\n\n`
+            : `✅ PIX gerado!\n\n`;
+          msg += data.cobrancas.map((c) => `*${nome(c)}:* ${brlZap(c.valor)}${c.invoice_url ? `\n${c.invoice_url}` : ''}`).join('\n\n');
+          if (data.avisos?.length) msg += `\n\n${data.avisos.join('\n')}`;
+          if (data.cobrancas.some((c) => c.pix_copia_cola)) msg += `\n\n_Os códigos PIX Copia e Cola vão nas próximas mensagens_ 👇`;
+          msg += `\n\nApós o pagamento sua OS será atualizada automaticamente 😊`;
+          await enviarMensagem(normalizeBrPhone(phone), msg, resolvedStoreId);
+          for (const c of data.cobrancas) {
+            if (!c.pix_copia_cola) continue;
+            if (data.cobrancas.length > 1) await enviarMensagem(normalizeBrPhone(phone), `${nome(c)} (${brlZap(c.valor)}) 👇`, resolvedStoreId);
+            await enviarMensagem(normalizeBrPhone(phone), c.pix_copia_cola, resolvedStoreId);
+          }
+          ctx.cpf_pix_temp = undefined;
+          ctx.pix_valor_escolhido = undefined;
+          ctx.pix_total_duas_contas = undefined;
+          ctx.history = [...(ctx.history || []), { role: 'user' as const, text }, { role: 'assistant' as const, text: msg }].slice(-16);
+          await saveConversationState(sb, phone, 'identificado', ctx, resolvedStoreId);
           return new Response(JSON.stringify({ ok: true }), { status: 200 });
         }
 

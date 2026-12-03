@@ -55,6 +55,8 @@ export interface BalcaoItem {
   preco_tabela?: number | null;
   /** Nome do tipo que deu o preço */
   tipo_preco?: string | null;
+  /** Item é serviço (loja com duas contas Asaas: serviço é cobrado na conta de serviços) */
+  is_service?: boolean;
   created_at: string;
 }
 
@@ -158,6 +160,7 @@ export function useBalcao(opcoes: { recentes?: boolean } = {}) {
           total_price: item.unit_price * item.quantity,
           // Preço de tipo de cliente (Lojista etc.): guarda o normal para destacar
           ...(item.tipo_preco ? { preco_tabela: item.preco_tabela ?? null, tipo_preco: item.tipo_preco } : {}),
+          ...(item.is_service ? { is_service: true } : {}),
         } as never)
         .select()
         .single();

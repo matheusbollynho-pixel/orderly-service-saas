@@ -356,7 +356,7 @@ async function estornarAssinatura(payment: Record<string, unknown>, event: strin
 }
 
 // ── Nota de Balcão ─────────────────────────────────────────────────────────
-async function finalizarBalcao(orderId: string, valor: number, metodo: string, asaasPaymentId: string) {
+async function finalizarBalcao(orderId: string, valor: number, metodo: string, asaasPaymentId: string, conta: string | null = null) {
   const { data: order, error: fetchErr } = await supabase
     .from('balcao_orders')
     .select('*, balcao_items(*)')
@@ -409,6 +409,7 @@ async function finalizarBalcao(orderId: string, valor: number, metodo: string, a
     date: toISODate(),
     notes: `Pago via Asaas (${asaasPaymentId})`,
     balcao_order_id: orderId,
+    asaas_conta: conta, // conta Asaas da loja (serviços/peças) — divide as próximas cobranças
   })
   if (cfErr) throw cfErr
 
@@ -453,7 +454,7 @@ async function finalizarBalcao(orderId: string, valor: number, metodo: string, a
 }
 
 // ── OS ─────────────────────────────────────────────────────────────────────
-async function finalizarOS(orderId: string, valor: number, metodo: string, asaasPaymentId: string) {
+async function finalizarOS(orderId: string, valor: number, metodo: string, asaasPaymentId: string, conta: string | null = null) {
   const { data: order, error: fetchErr } = await supabase
     .from('service_orders')
     .select('id, status, client_name, equipment, store_id, problem_description')
@@ -480,6 +481,7 @@ async function finalizarOS(orderId: string, valor: number, metodo: string, asaas
     method: metodo,
     reference: asaasPaymentId,
     notes: 'Pago via Asaas',
+    asaas_conta: conta, // conta Asaas da loja (serviços/peças) — divide as próximas cobranças
   })
   if (payErr) throw payErr
 
@@ -510,7 +512,7 @@ async function finalizarOS(orderId: string, valor: number, metodo: string, asaas
 }
 
 // ── Fiado ───────────────────────────────────────────────────────────────────
-async function finalizarFiado(fiadoId: string, valor: number, metodo: string, asaasPaymentId: string) {
+async function finalizarFiado(fiadoId: string, valor: number, metodo: string, asaasPaymentId: string, conta: string | null = null) {
   const { data: fiado, error: fetchErr } = await supabase
     .from('fiados')
     .select('id, client_name, amount_paid, original_amount, interest_accrued, status, origin_type, origin_id, store_id')
@@ -536,6 +538,7 @@ async function finalizarFiado(fiadoId: string, valor: number, metodo: string, as
     method: metodo,
     notes: `Asaas ${asaasPaymentId}`,
     received_by: 'Asaas',
+    asaas_conta: conta, // conta Asaas da loja (serviços/peças) — divide as próximas cobranças
   })
 
   const newAmountPaid = (fiado.amount_paid || 0) + valor
@@ -568,7 +571,7 @@ async function finalizarFiado(fiadoId: string, valor: number, metodo: string, as
 
 // ── Servidor ───────────────────────────────────────────────────────────────
 // Pagamento vindo da conta Asaas de uma loja: só OS, venda do Balcão ou fiado DAQUELA loja.
-async function pagamentoDaLoja(storeId: string, event: string, payment: Record<string, unknown> | undefined) {
+async function pagamentoDaLoja(storeId: string, conta: string, event: string, payment: Record<string, unknown> | undefined) {
   if (!payment || !['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED'].includes(event)) return { skipped: true, event }
   const ref = (payment.externalReference as string) || ''
   const valor = parteDaVenda(parseFloat(String(payment.value || '0')), payment.description as string | null)
@@ -580,16 +583,16 @@ async function pagamentoDaLoja(storeId: string, event: string, payment: Record<s
     const fiadoId = ref.slice(6)
     const { data: f } = await supabase.from('fiados').select('id').eq('id', fiadoId).eq('store_id', storeId).maybeSingle()
     if (!f) return { skipped: true, reason: 'Fiado não é desta loja', ref }
-    return await finalizarFiado(fiadoId, valor, metodo, pid)
+    return await finalizarFiado(fiadoId, valor, metodo, pid, conta)
   }
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref)) {
     // Cobrança criada direto no painel do Asaas (sem referência do sistema): não é com a gente
     return { skipped: true, reason: 'Cobrança sem referência do SpeedSeekOS', ref }
   }
   const { data: os } = await supabase.from('service_orders').select('id').eq('id', ref).eq('store_id', storeId).maybeSingle()
-  if (os) return await finalizarOS(ref, valor, metodo, pid)
+  if (os) return await finalizarOS(ref, valor, metodo, pid, conta)
   const { data: venda } = await supabase.from('balcao_orders').select('id').eq('id', ref).eq('store_id', storeId).maybeSingle()
-  if (venda) return await finalizarBalcao(ref, valor, metodo, pid)
+  if (venda) return await finalizarBalcao(ref, valor, metodo, pid, conta)
   return { skipped: true, reason: 'Referência não é desta loja', ref }
 }
 
@@ -619,7 +622,7 @@ Deno.serve(async (req) => {
         return json({ error: 'Unauthorized' }, 401)
       }
       const body = await req.json()
-      return json(await pagamentoDaLoja(lojaParam, body?.event as string, body?.payment as Record<string, unknown>))
+      return json(await pagamentoDaLoja(lojaParam, conta, body?.event as string, body?.payment as Record<string, unknown>))
     }
 
     // Sem ASAAS_WEBHOOK_TOKEN configurado recusa tudo (antes aceitava qualquer

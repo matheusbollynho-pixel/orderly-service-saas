@@ -31,6 +31,7 @@ import { useStore } from '@/contexts/StoreContext';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
 import LOGO_BASE64 from '@/assets/logo';
+import { linksDaCobranca, textoDosLinks, type RespostaCobranca } from '@/lib/cobrancasAsaas';
 
 interface Props {
   order: BalcaoOrder;
@@ -130,11 +131,15 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
   // ── Asaas ──────────────────────────────────────────────────────
   const [asaasOpen, setAsaasOpen] = useState(false);
   const [asaasLoading, setAsaasLoading] = useState(false);
-  const [asaasResult, setAsaasResult] = useState<null | { invoice_url?: string; bank_slip_url?: string; value?: number }>(null);
+  const [asaasResult, setAsaasResult] = useState<null | RespostaCobranca>(null);
   const [asaasCopied, setAsaasCopied] = useState(false);
   const [asaasInstallments, setAsaasInstallments] = useState(1);
   // Link do Asaas no cartão parcelado: repassar ao cliente os juros (acréscimo da tabela da loja)
   const [repassarJuros, setRepassarJuros] = useState(false);
+  // Loja com duas contas Asaas (serviço x peças): item avulso pode ser marcado como serviço
+  const chavesAsaas = storeSettings as { asaas_api_key?: string | null; asaas_api_key_servicos?: string | null } | null;
+  const duasContasAsaas = !!chavesAsaas?.asaas_api_key_servicos?.trim() && !!chavesAsaas?.asaas_api_key?.trim()
+    && chavesAsaas.asaas_api_key_servicos.trim() !== chavesAsaas.asaas_api_key.trim();
   const tabelaJuros = (storeSettings as { asaas_acrescimo_parcelas?: Record<string, number> } | null)?.asaas_acrescimo_parcelas ?? null;
   const temTabelaJuros = !!tabelaJuros && Object.keys(tabelaJuros).length > 0;
   const [asaasAmount, setAsaasAmount] = useState<string>('');
@@ -339,10 +344,12 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
       return;
     }
     setAsaasResult(data);
+    // Loja com duas contas: parte que não deu para cobrar (abaixo do mínimo, falha numa das contas)
+    for (const a of (data as RespostaCobranca)?.avisos ?? []) toast.warning(a, { duration: 12000 });
   };
 
   const handleCobrarAsaasCopy = () => {
-    const url = asaasResult?.invoice_url || asaasResult?.bank_slip_url || '';
+    const url = textoDosLinks(asaasResult);
     if (!url) return;
     navigator.clipboard.writeText(url);
     setAsaasCopied(true);
@@ -350,9 +357,9 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
   };
 
   const handleCobrarAsaasWhatsApp = () => {
-    const url = asaasResult?.invoice_url || asaasResult?.bank_slip_url || '';
+    const url = textoDosLinks(asaasResult);
     if (!url || !editClientPhone) return;
-    const msg = `Olá${editClientName ? ' ' + editClientName.split(' ')[0] : ''}! 👋\n\nSegue o link para pagamento da nota *#${order.id.slice(0, 8)}* — *${storeSettings?.company_name || 'Loja'}*:\n\n${url}\n\nQualquer dúvida é só chamar. 😊`;
+    const msg = `Olá${editClientName ? ' ' + editClientName.split(' ')[0] : ''}! 👋\n\n${linksDaCobranca(asaasResult).length > 1 ? 'Seguem os links' : 'Segue o link'} para pagamento da nota *#${order.id.slice(0, 8)}* — *${storeSettings?.company_name || 'Loja'}*:\n\n${url}\n\nQualquer dúvida é só chamar. 😊`;
     sendWhatsAppText({ phone: editClientPhone, text: msg });
   };
 
@@ -1082,6 +1089,13 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
                       rows={1}
                       className="h-7 min-h-0 py-1 text-sm border-dashed resize-none"
                     />
+                    {duasContasAsaas && (
+                      <button type="button" title="Serviço é cobrado na conta Asaas de serviços; peça/produto, na de peças"
+                        onClick={() => updateItem({ id: item.id, is_service: !item.is_service })}
+                        className={`mr-2 inline-flex items-center rounded px-1.5 text-[10px] font-semibold ${item.is_service ? 'bg-violet-500/20 text-violet-400' : 'bg-muted text-muted-foreground'}`}>
+                        {item.is_service ? '✓ serviço' : 'é serviço?'}
+                      </button>
+                    )}
                     {economiaUnit(item, item.unit_price) > 0 && (
                       <span className="inline-flex items-center rounded bg-emerald-500/15 px-1.5 text-[10px] font-semibold text-emerald-500">
                         Preço {item.tipo_preco} · normal R$ {Number(item.preco_tabela).toFixed(2)}
@@ -1095,6 +1109,9 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
                       <span className="mr-2 inline-flex items-center rounded bg-emerald-500/15 px-1.5 text-[10px] font-semibold text-emerald-500">
                         Preço {item.tipo_preco} · normal R$ {Number(item.preco_tabela).toFixed(2)}
                       </span>
+                    )}
+                    {item.is_service && (
+                      <span className="mr-2 inline-flex items-center rounded bg-violet-500/20 px-1.5 text-[10px] font-semibold text-violet-400">serviço</span>
                     )}
                     {item.type === 'estoque' && (
                       <span className="inline-flex items-center gap-1 text-[10px] text-blue-500">
@@ -1514,8 +1531,15 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
                 ) : (
                   <div className="space-y-2">
                     <p className="text-sm text-green-600 font-medium">
-                      ✓ Cobrança gerada — R$ {asaasResult.value?.toFixed(2)}
+                      ✓ {linksDaCobranca(asaasResult).length > 1 ? 'Duas cobranças geradas' : 'Cobrança gerada'} — R$ {asaasResult.value?.toFixed(2)}
                     </p>
+                    {linksDaCobranca(asaasResult).length > 1 && (
+                      <div className="space-y-0.5 text-xs text-muted-foreground">
+                        {linksDaCobranca(asaasResult).map((l) => (
+                          <p key={l.url}>{l.rotulo}: R$ {(l.valor ?? 0).toFixed(2)} <span className="opacity-70">(conta de {l.rotulo === 'Serviço' ? 'serviços' : 'peças'})</span></p>
+                        ))}
+                      </div>
+                    )}
                     <div className="flex gap-2">
                       <Button
                         type="button"

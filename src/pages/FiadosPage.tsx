@@ -40,6 +40,8 @@ import {
 } from 'lucide-react';
 import { format, differenceInDays, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { pedirTexto } from '@/components/v2/Confirmacao';
+import { linksDaCobranca, textoDosLinks } from '@/lib/cobrancasAsaas';
 
 type FilterTab = 'todos' | 'pendente' | 'vencidos' | 'parcial' | 'pago' | 'juridico';
 
@@ -97,10 +99,11 @@ interface EmptyItemRow {
   qty: string;
   value: string;
   inventory_product_id?: string;
+  servico?: boolean;
 }
 
 function emptyItem(): EmptyItemRow {
-  return { desc: '', qty: '1', value: '', inventory_product_id: undefined };
+  return { desc: '', qty: '1', value: '', inventory_product_id: undefined, servico: false };
 }
 
 export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; onVerTodos?: () => void } = {}) {
@@ -157,15 +160,37 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
   const [cartaoParcelas, setCartaoParcelas] = useState(1);
   const [cartaoJuros, setCartaoJuros] = useState(false);
 
+  // Loja com duas contas Asaas (serviço x peças): fiado com os dois sai em 2 cobranças
+  const chavesAsaas = storeSettings as { asaas_api_key?: string | null; asaas_api_key_servicos?: string | null } | null;
+  const duasContasAsaas = !!chavesAsaas?.asaas_api_key_servicos?.trim() && !!chavesAsaas?.asaas_api_key?.trim()
+    && chavesAsaas.asaas_api_key_servicos.trim() !== chavesAsaas.asaas_api_key.trim();
+
   const handleAsaasCharge = async (fiado: Fiado, billing_type: 'PIX' | 'BOLETO' | 'CREDIT_CARD', cartao?: { parcelas: number; repassarJuros: boolean }) => {
+    // Duas contas: pergunta quanto o cliente vai pagar agora (o sistema divide entre serviço e peças)
+    let valor: number | undefined;
+    if (duasContasAsaas) {
+      const saldo = calcBalance(fiado);
+      const resp = await pedirTexto({
+        titulo: 'Quanto o cliente vai pagar agora?',
+        descricao: `Saldo: R$ ${saldo.toFixed(2)}. Serviço e peças são recebidos em contas separadas: o valor abate primeiro das peças; só o que passar delas vira uma segunda cobrança, na conta de serviços.`,
+        rotulo: 'Valor (R$)', valorInicial: saldo.toFixed(2).replace('.', ','), numerico: true, obrigatorio: true, verbo: 'Gerar cobrança',
+      });
+      if (resp == null) return;
+      // "1.234,56" ou "120,50" (vírgula decimal) e também "120.50"
+      const limpo = resp.replace(/[^\d.,]/g, '');
+      const v = Number(limpo.includes(',') ? limpo.replace(/\./g, '').replace(',', '.') : limpo);
+      if (!(v > 0)) { toast.error('Informe um valor válido'); return; }
+      valor = Math.min(v, saldo);
+    }
     setAsaasLoadingId(fiado.id);
-    const result = await createAsaasCharge(fiado.id, billing_type, cartao);
+    const result = await createAsaasCharge(fiado.id, billing_type, cartao, valor);
     setAsaasLoadingId(null);
     if (result?.invoice_url && fiado.client_phone) {
       const parcelas = result.parcelas ?? 1;
       const typeLabel = billing_type === 'PIX' ? 'PIX' : billing_type === 'BOLETO' ? 'Boleto'
         : parcelas > 1 ? `cartão em ${parcelas}x de R$ ${(result.value / parcelas).toFixed(2)}` : 'cartão';
-      const msg = `Olá ${fiado.client_name.split(' ')[0]}! 👋\n\nSegue o link para pagamento do seu débito de *R$ ${result.value.toFixed(2)}* via *${typeLabel}*:\n\n${result.invoice_url}\n\nQualquer dúvida, estamos à disposição! 😊`;
+      const dois = linksDaCobranca(result).length > 1;
+      const msg = `Olá ${fiado.client_name.split(' ')[0]}! 👋\n\n${dois ? 'Seguem os links' : 'Segue o link'} para pagamento do seu débito de *R$ ${result.value.toFixed(2)}* via *${typeLabel}*:\n\n${textoDosLinks(result)}\n\nQualquer dúvida, estamos à disposição! 😊`;
       await sendWhatsAppText({ phone: fiado.client_phone, text: msg }).catch(() => null);
     }
   };
@@ -262,6 +287,8 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
         qty: parseFloat(i.qty) || 1,
         value: parseFloat(i.value) || 0,
         ...(i.inventory_product_id ? { inventory_product_id: i.inventory_product_id } : {}),
+        // Duas contas Asaas: item de serviço é cobrado na conta de serviços (produto do estoque é sempre peça)
+        ...(i.servico && !i.inventory_product_id ? { servico: true } : {}),
       }));
 
     const input: CreateFiadoInput = {
@@ -511,7 +538,16 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
                   )}
 
                   {/* Link de pagamento Asaas existente */}
-                  {fiado.asaas_payment_url && (
+                  {(fiado.asaas_cobrancas?.length ?? 0) > 1 ? (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-950/30 rounded-md px-2 py-1">
+                      <Link className="h-3.5 w-3.5 flex-shrink-0" />
+                      {fiado.asaas_cobrancas!.filter(c => c.invoice_url).map(c => (
+                        <a key={c.invoice_url!} href={c.invoice_url!} target="_blank" rel="noopener noreferrer" className="underline">
+                          {c.conta === 'servicos' ? 'Serviço' : 'Peças'} · R$ {Number(c.valor).toFixed(2)}
+                        </a>
+                      ))}
+                    </div>
+                  ) : fiado.asaas_payment_url && (
                     <div className="flex items-center gap-1.5 text-xs text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-950/30 rounded-md px-2 py-1">
                       <Link className="h-3.5 w-3.5 flex-shrink-0" />
                       <a href={fiado.asaas_payment_url} target="_blank" rel="noopener noreferrer" className="underline truncate">
@@ -756,6 +792,13 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
                       </div>
                       {item.inventory_product_id && (
                         <p className="text-xs text-green-600 pl-1">✓ Produto do estoque vinculado</p>
+                      )}
+                      {duasContasAsaas && !item.inventory_product_id && (
+                        <button type="button" title="Serviço é cobrado na conta Asaas de serviços; peça/produto, na de peças"
+                          onClick={() => setNewItems(prev => prev.map((it, i) => i === idx ? { ...it, servico: !it.servico } : it))}
+                          className={`ml-1 inline-flex items-center rounded px-1.5 text-[10px] font-semibold ${item.servico ? 'bg-violet-500/20 text-violet-500' : 'bg-muted text-muted-foreground'}`}>
+                          {item.servico ? '✓ serviço' : 'é serviço?'}
+                        </button>
                       )}
                     </div>
                   );

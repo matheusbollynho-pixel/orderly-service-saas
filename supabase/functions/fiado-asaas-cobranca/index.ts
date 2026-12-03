@@ -2,10 +2,13 @@
  * fiado-asaas-cobranca
  * Cria uma cobrança Asaas (PIX, Boleto ou Cartão, à vista ou parcelado) para um fiado,
  * armazena o payment_id e invoice_url na tabela fiados.
+ * Loja com duas contas (serviço x peças): fiado com os dois vira DUAS cobranças (fiados.asaas_cobrancas).
+ * `valor` opcional = quanto o cliente quer pagar agora (padrão: o saldo todo).
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
-import { chaveAsaas, contaDoFiado, silenciarClienteAsaas } from '../_shared/asaasConta.ts'
+import { chaveAsaas, contaDoFiado, type ContaAsaas } from '../_shared/asaasConta.ts'
+import { baseDoFiado, dividirCobranca, MINIMO_ASAAS, temDuasContas } from '../_shared/asaasDivisao.ts'
+import { criarCobrancas, NOME_CONTA } from '../_shared/asaasCobrar.ts'
 
 const sb = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -19,49 +22,6 @@ const CORS = {
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
-}
-
-function onlyDigits(v: string) { return (v || '').replace(/\D/g, '') }
-
-const ASAAS_URL = 'https://api.asaas.com/v3'
-
-async function asaasRequest(apiKey: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${ASAAS_URL}${path}`, {
-    method,
-    headers: { 'access_token': apiKey, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  const data = await res.json()
-  if (!res.ok) throw new Error(data?.errors?.[0]?.description || JSON.stringify(data))
-  return data
-}
-
-async function findOrCreateCustomer(apiKey: string, name: string, phone: string, cpf: string | null, externalRef: string) {
-  const cpfClean = onlyDigits(cpf || '')
-  const phoneClean = onlyDigits(phone || '')
-
-  if (cpfClean.length === 11) {
-    const found = await asaasRequest(apiKey, 'GET', `/customers?cpfCnpj=${cpfClean}&limit=1`).catch(() => null)
-    if (found?.data?.length > 0) return found.data[0].id
-  }
-
-  if (externalRef) {
-    const found = await asaasRequest(apiKey, 'GET', `/customers?externalReference=${externalRef}&limit=1`).catch(() => null)
-    if (found?.data?.length > 0) {
-      const c = found.data[0]
-      if (cpfClean.length === 11 && !c.cpfCnpj) {
-        await asaasRequest(apiKey, 'PUT', `/customers/${c.id}`, { cpfCnpj: cpfClean }).catch(() => null)
-      }
-      return c.id
-    }
-  }
-
-  const payload: Record<string, string> = { name: name || 'Cliente', mobilePhone: phoneClean }
-  if (cpfClean.length === 11) payload.cpfCnpj = cpfClean
-  if (externalRef) payload.externalReference = externalRef
-
-  const created = await asaasRequest(apiKey, 'POST', '/customers', payload)
-  return created.id
 }
 
 Deno.serve(async (req) => {
@@ -108,25 +68,29 @@ Deno.serve(async (req) => {
       .eq('id', fiado.store_id)
       .maybeSingle()
 
-    // Fiado de OS cobra na conta de serviços (se a loja tiver); do Balcão/avulso, na principal
-    const apiKey = chaveAsaas(settings, contaDoFiado(fiado.origin_type))
-    if (!apiKey) return json({ error: 'API Key do Asaas não configurada. Vá em Configurações → Loja.' }, 400)
-
     const balance = Math.max(
       (fiado.original_amount || 0) + (fiado.interest_accrued || 0) - (fiado.amount_paid || 0),
       0
     )
     if (balance <= 0) return json({ error: 'Fiado já quitado' }, 400)
+    const pedido = body.valor != null && Number(body.valor) > 0 ? Math.min(Number(body.valor), balance) : balance
 
-    const customerId = await findOrCreateCustomer(
-      apiKey,
-      fiado.client_name,
-      fiado.client_phone || '',
-      fiado.client_cpf || null,
-      `fiado-${fiado.id.slice(0, 8)}`
-    )
-    // Sem notificação paga do Asaas (o link já vai pelo WhatsApp da loja), a menos que a loja ligue
-    if (!settings?.asaas_notificar_cliente) await silenciarClienteAsaas(apiKey, customerId)
+    // Uma conta só: tudo nela. Duas contas (serviço x peças): o dinheiro de uma nunca cai na outra.
+    let partes: { conta: ContaAsaas; valor: number }[]
+    const avisos: string[] = []
+    if (temDuasContas(settings)) {
+      const d = dividirCobranca(await baseDoFiado(sb, fiado.id, fiado), pedido)
+      partes = (['servicos', 'pecas'] as ContaAsaas[]).map((c) => ({ conta: c, valor: d[c] })).filter((x) => x.valor > 0.004)
+      for (const x of partes.filter((x) => x.valor < MINIMO_ASAAS)) {
+        avisos.push(`R$ ${x.valor.toFixed(2)} de ${NOME_CONTA[x.conta]} fica para receber na loja: o Asaas não aceita cobrança abaixo de R$ ${MINIMO_ASAAS},00.`)
+      }
+      partes = partes.filter((x) => x.valor >= MINIMO_ASAAS)
+      if (!partes.length) return json({ error: avisos[0] ?? 'Sem saldo para cobrar' }, 400)
+    } else {
+      const conta = contaDoFiado(fiado.origin_type)
+      if (!chaveAsaas(settings, conta)) return json({ error: 'API Key do Asaas não configurada. Vá em Configurações → Cobrança online.' }, 400)
+      partes = [{ conta, valor: pedido }]
+    }
 
     const todayStr = new Date().toISOString().split('T')[0]
     const dueDate = (fiado.due_date || '') > todayStr
@@ -134,51 +98,43 @@ Deno.serve(async (req) => {
       : new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0]
 
     const parcelas = billing_type === 'CREDIT_CARD' ? installment_count : 1
-    if (parcelas > 1 && balance / parcelas < 5) return json({ error: 'Cada parcela precisa ser de pelo menos R$ 5,00.' }, 400)
+    if (parcelas > 1 && partes.some((x) => x.valor / parcelas < 5)) return json({ error: 'Cada parcela precisa ser de pelo menos R$ 5,00.' }, 400)
 
-    // Juros repassados: soma o acréscimo da loja e marca o valor-base na descrição (o aviso de
-    // pagamento registra no fiado só a parte dele)
-    let valorCobrado = parseFloat(balance.toFixed(2))
-    let descricao = `Fiado ${fiado.client_name} - ${settings?.company_name || 'Loja'}`
-    if (repassar_juros && parcelas > 1) {
-      const pct = acrescimoParcela(settings?.asaas_acrescimo_parcelas, parcelas)
-      if (pct == null) return json({ error: `Configure o acréscimo de ${parcelas}x em Configurações > Cobrança online.` }, 400)
-      valorCobrado = valorComJuros(balance, pct)
-      descricao = `${descricao} · ${marcaJuros(balance, valorCobrado)}`
-    }
-
-    const payload: Record<string, unknown> = {
-      customer: customerId,
+    const r = await criarCobrancas({
+      settings: settings ?? {},
+      partes,
+      cliente: { nome: fiado.client_name, telefone: fiado.client_phone || '', cpf: fiado.client_cpf || null, referencia: `fiado-${fiado.id.slice(0, 8)}` },
       billingType: billing_type,
-      value: valorCobrado,
       dueDate,
-      description: descricao,
+      parcelas,
+      repassarJuros: repassar_juros && parcelas > 1,
+      descricao: `Fiado ${fiado.client_name} - ${settings?.company_name || 'Loja'}`,
       externalReference: `fiado-${fiado.id}`,
-      postalService: false,
-      sendPaymentByPostalService: false,
-    }
-    if (parcelas > 1) {
-      payload.installmentCount = parcelas
-      payload.installmentValue = parseFloat((valorCobrado / parcelas).toFixed(2))
-    }
-    const charge = await asaasRequest(apiKey, 'POST', '/payments', payload)
+    })
+    avisos.push(...r.avisos)
+    const cobrancas = r.cobrancas
+    if (!cobrancas.length) return json({ error: avisos.join(' ') || 'Não consegui gerar a cobrança.' }, 500)
 
     await sb.from('fiados').update({
-      asaas_payment_id: charge.id,
-      asaas_payment_url: charge.invoiceUrl,
+      asaas_payment_id: cobrancas[0].charge_id,
+      asaas_payment_url: cobrancas[0].invoice_url,
+      asaas_cobrancas: cobrancas.map((c) => ({ conta: c.conta, valor: c.valor, charge_id: c.charge_id, invoice_url: c.invoice_url })),
       updated_at: new Date().toISOString(),
     }).eq('id', fiado_id)
 
+    const total = parseFloat(cobrancas.reduce((s, c) => s + c.valor, 0).toFixed(2))
     return json({
       ok: true,
-      charge_id: charge.id,
-      invoice_url: charge.invoiceUrl,
-      bank_slip_url: charge.bankSlipUrl || null,
-      value: valorCobrado,
+      charge_id: cobrancas[0].charge_id,
+      invoice_url: cobrancas[0].invoice_url,
+      bank_slip_url: cobrancas[0].bank_slip_url,
+      value: total,
       parcelas,
-      due_date: charge.dueDate,
-      status: charge.status,
+      due_date: cobrancas[0].due_date,
+      status: cobrancas[0].status,
       billing_type,
+      cobrancas,
+      avisos,
     })
 
   } catch (err) {

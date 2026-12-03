@@ -36,6 +36,9 @@ export interface ConversationContext {
   os_total_pago?: number;
   os_materiais?: { descricao: string; valor: number; quantidade: number }[];
   cpf_pix_temp?: string;
+  // Pix de OS com serviço e peças em contas separadas: total mostrado e valor que o cliente escolheu
+  pix_total_duas_contas?: number;
+  pix_valor_escolhido?: number;
   humano_assumiu_em?: string;
   loop_ultima_resposta_em?: string;
   loop_respostas_rapidas_seguidas?: number;
@@ -730,11 +733,12 @@ export async function buscarLinkSatisfacao(
 // FIADOS
 // ============================================================
 
-const FIADO_COLUNAS = 'id, client_name, original_amount, amount_paid, interest_accrued, due_date, status, asaas_payment_url, created_at, origin_type, items'
+const FIADO_COLUNAS = 'id, client_name, original_amount, amount_paid, interest_accrued, due_date, status, asaas_payment_url, asaas_cobrancas, created_at, origin_type, items'
 
 export type FiadoDetalhado = {
   id: string; client_name: string; original_amount: number; amount_paid: number; interest_accrued: number
   due_date: string; status: string; asaas_payment_url: string | null
+  asaas_cobrancas?: { conta: string; valor: number; charge_id?: string; invoice_url: string | null }[] | null
   created_at: string; origin_type: string | null
   items: { desc?: string; qty?: number; value?: number }[]
   pagamentos: { valor: number; forma: string | null; data: string }[]
