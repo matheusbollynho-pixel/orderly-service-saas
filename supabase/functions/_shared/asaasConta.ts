@@ -23,3 +23,22 @@ export async function sha256Hex(texto: string): Promise<string> {
   const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto))
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
+
+/**
+ * Desliga as notificações do Asaas para o cliente (e-mail/SMS/WhatsApp/voz do Asaas, cobradas por cobrança).
+ * O SpeedSeekOS já manda o link pelo WhatsApp da loja. Cliente criado pela API nasce com notificação ligada,
+ * e a notificação é agendada quando a cobrança é criada — por isso roda ANTES de criar a cobrança.
+ * Falha aqui não impede a cobrança (só registra).
+ */
+export async function silenciarClienteAsaas(apiKey: string, customerId: string): Promise<void> {
+  try {
+    const r = await fetch(`https://api.asaas.com/v3/customers/${customerId}`, {
+      method: 'PUT',
+      headers: { access_token: apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notificationDisabled: true }),
+    })
+    if (!r.ok) console.error('Asaas: não desligou notificações do cliente', r.status)
+  } catch {
+    console.error('Asaas: não desligou notificações do cliente (rede)')
+  }
+}

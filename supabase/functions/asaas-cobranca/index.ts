@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
-import { chaveAsaas } from '../_shared/asaasConta.ts'
+import { chaveAsaas, silenciarClienteAsaas } from '../_shared/asaasConta.ts'
 
 const AVISO_SERVICO_EM_ANDAMENTO = 'Serviço ainda não concluído: se for preciso incluir algo, o valor pode mudar.'
 
@@ -114,7 +114,7 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await supabase
       .from('store_settings')
-      .select('asaas_api_key, asaas_api_key_servicos, company_name, asaas_acrescimo_parcelas')
+      .select('asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente, company_name, asaas_acrescimo_parcelas')
       .eq('id', loja)
       .maybeSingle()
 
@@ -181,6 +181,8 @@ Deno.serve(async (req) => {
     if (pending <= 0) return json({ error: 'Sem saldo pendente' }, 400)
 
     const customerId = await findOrCreateCustomer(apiKey, clientName, clientPhone, cpf, order_id)
+    // Sem notificação paga do Asaas (o link já vai pelo WhatsApp da loja), a menos que a loja ligue
+    if (!settings?.asaas_notificar_cliente) await silenciarClienteAsaas(apiKey, customerId)
 
     const dueDate = new Date()
     dueDate.setDate(dueDate.getDate() + due_days)

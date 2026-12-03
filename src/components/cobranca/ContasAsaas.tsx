@@ -11,7 +11,7 @@ import { confirmar } from '@/components/v2/Confirmacao';
 
 type Conta = 'pecas' | 'servicos';
 interface EstadoConta { tem_chave: boolean; webhook: boolean; nome: string | null; doc: string | null; em: string | null }
-type Estado = Record<Conta, EstadoConta>;
+type Estado = Record<Conta, EstadoConta> & { notificar_cliente?: boolean };
 
 const TEXTO: Record<Conta, { titulo: string; uso: string }> = {
   pecas: { titulo: 'Conta de peças (principal)', uso: 'Recebe as cobranças do Balcão, do fiado do Balcão e do site.' },
@@ -105,6 +105,19 @@ function CartaoConta({ conta, estado, onMudou }: { conta: Conta; estado: EstadoC
 export function ContasAsaas() {
   const [estado, setEstado] = useState<Estado | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [mudandoAviso, setMudandoAviso] = useState(false);
+
+  const alternarAviso = async (ligar: boolean) => {
+    setMudandoAviso(true);
+    try {
+      setEstado(await chamar<Estado>({ acao: 'notificar_cliente', ligar }));
+      toast.success(ligar ? 'Notificações do Asaas ligadas para as próximas cobranças.' : 'Notificações pagas do Asaas desligadas para as próximas cobranças.');
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setMudandoAviso(false);
+    }
+  };
 
   useEffect(() => {
     chamar<Estado>({ acao: 'status' }).then(setEstado).catch((e) => setErro((e as Error).message));
@@ -116,8 +129,21 @@ export function ContasAsaas() {
       {erro && <p className="text-xs text-red-400">{erro}</p>}
       <CartaoConta conta="pecas" estado={estado?.pecas} onMudou={setEstado} />
       <CartaoConta conta="servicos" estado={estado?.servicos} onMudou={setEstado} />
+      {estado && (
+        <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-white/10 bg-black/20 p-3">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={!!estado.notificar_cliente} disabled={mudandoAviso}
+            onChange={(e) => alternarAviso(e.target.checked)} />
+          <span className="space-y-0.5">
+            <span className="block text-sm text-neutral-200">Asaas também avisa o cliente (e-mail, SMS, WhatsApp do Asaas)</span>
+            <span className="block text-xs text-neutral-500">
+              Desmarcado (recomendado): o link vai só pelo WhatsApp da loja e o Asaas não cobra taxa de notificação.
+              Marcado: o Asaas manda os lembretes dele e cobra por eles. Vale para as próximas cobranças.
+            </span>
+          </span>
+        </label>
+      )}
       <p className="text-xs text-neutral-500">
-        A chave fica no painel do Asaas em Minha Conta → Integrações. Ao salvar, o sistema confere de quem é a conta e
+        A chave se gera no Asaas pelo computador (não pelo app): menu do usuário → Integrações → Chaves API → Gerar chave de API. Ela aparece uma vez só: copie e cole aqui na hora. Ao salvar, o sistema confere de quem é a conta e
         liga sozinho o aviso de pagamento: quando o cliente paga, a OS, a venda ou o fiado é baixado automaticamente.
       </p>
     </div>

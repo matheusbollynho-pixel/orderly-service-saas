@@ -45,7 +45,7 @@ import {
 import { sendWhatsAppText, sendWhatsAppLocation, normalizeBrPhone, type StoreWhatsAppConfig } from '../_shared/whatsapp.ts';
 import { logAiUsage, checkAiBudget } from '../_shared/aiUsage.ts';
 import { pareceMensagemAutomatica, repeticaoDeRobo } from '../_shared/mensagemRobo.ts';
-import { chaveAsaas } from '../_shared/asaasConta.ts';
+import { chaveAsaas, silenciarClienteAsaas } from '../_shared/asaasConta.ts';
 
 // ============================================================
 // CONFIGURAÇÕES
@@ -622,6 +622,7 @@ Responda o cliente direto no WhatsApp da loja.`,
         }
 
         if (!customerId) return { sucesso: false, erro: 'Não foi possível criar cliente no Asaas' };
+        if (!store.asaas_notificar_cliente) await silenciarClienteAsaas(asaasApiKey, customerId); // sem notificação paga do Asaas
 
         const today = new Date();
         const dueDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -1258,6 +1259,7 @@ Deno.serve(async (req) => {
         }
 
         if (!customerId) throw new Error('Não foi possível criar/encontrar cliente no Asaas');
+        if (!store2.asaas_notificar_cliente) await silenciarClienteAsaas(asaasApiKey, customerId); // sem notificação paga do Asaas
 
         const today = new Date();
         const dueDate = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;

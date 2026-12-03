@@ -2,6 +2,7 @@
 //  { acao: 'status' }                                  -> o que está conectado (nome/CNPJ de cada conta)
 //  { acao: 'salvar', conta: 'pecas'|'servicos', chave } -> confere a chave no Asaas, grava e cria/atualiza o
 //      webhook da conta (endereço ?loja=&conta= + token próprio). Chave vazia = desconecta aquela conta.
+//  { acao: 'notificar_cliente', ligar }                 -> liga/desliga as notificações pagas do Asaas ao cliente
 // A chave nunca volta para a tela; o token do webhook ninguém vê (só o hash fica no banco).
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { sha256Hex, type ContaAsaas } from '../_shared/asaasConta.ts'
@@ -34,13 +35,13 @@ async function asaas(chave: string, metodo: string, caminho: string, corpo?: unk
 const erroAsaas = (d: { errors?: { description?: string }[] }) => d?.errors?.[0]?.description ?? 'erro desconhecido'
 
 async function status(loja: string) {
-  const { data: s } = await admin.from('store_settings').select('asaas_api_key, asaas_api_key_servicos').eq('id', loja).maybeSingle()
+  const { data: s } = await admin.from('store_settings').select('asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente').eq('id', loja).maybeSingle()
   const { data: regs } = await admin.from('asaas_webhook_lojas').select('conta, conta_nome, conta_doc, atualizado_em').eq('store_id', loja)
   const conta = (c: ContaAsaas) => {
     const r = (regs ?? []).find((x) => x.conta === c)
     return { tem_chave: !!(s?.[COLUNA[c]] ?? '').trim(), webhook: !!r, nome: r?.conta_nome ?? null, doc: r?.conta_doc ?? null, em: r?.atualizado_em ?? null }
   }
-  return { pecas: conta('pecas'), servicos: conta('servicos') }
+  return { pecas: conta('pecas'), servicos: conta('servicos'), notificar_cliente: s?.asaas_notificar_cliente === true }
 }
 
 async function salvar(loja: string, conta: ContaAsaas, chaveBruta: string) {
@@ -115,6 +116,12 @@ Deno.serve(async (req) => {
 
     const p = await req.json().catch(() => ({}))
     if (p.acao === 'status') return json(await status(loja))
+    if (p.acao === 'notificar_cliente') {
+      // Liga/desliga as notificações pagas do Asaas para os clientes das próximas cobranças
+      const { error } = await admin.from('store_settings').update({ asaas_notificar_cliente: p.ligar === true }).eq('id', loja)
+      if (error) return json({ error: 'Não consegui salvar. Tente de novo.' }, 500)
+      return json(await status(loja))
+    }
     if (p.acao === 'salvar') {
       if (p.conta !== 'pecas' && p.conta !== 'servicos') return json({ error: 'Conta inválida' }, 400)
       const r = await salvar(loja, p.conta, String(p.chave ?? ''))

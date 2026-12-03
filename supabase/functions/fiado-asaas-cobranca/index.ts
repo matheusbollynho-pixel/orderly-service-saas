@@ -5,7 +5,7 @@
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { acrescimoParcela, marcaJuros, valorComJuros } from '../_shared/jurosParcelamento.ts'
-import { chaveAsaas, contaDoFiado } from '../_shared/asaasConta.ts'
+import { chaveAsaas, contaDoFiado, silenciarClienteAsaas } from '../_shared/asaasConta.ts'
 
 const sb = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -104,7 +104,7 @@ Deno.serve(async (req) => {
 
     const { data: settings } = await sb
       .from('store_settings')
-      .select('asaas_api_key, asaas_api_key_servicos, company_name, asaas_acrescimo_parcelas')
+      .select('asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente, company_name, asaas_acrescimo_parcelas')
       .eq('id', fiado.store_id)
       .maybeSingle()
 
@@ -125,6 +125,8 @@ Deno.serve(async (req) => {
       fiado.client_cpf || null,
       `fiado-${fiado.id.slice(0, 8)}`
     )
+    // Sem notificação paga do Asaas (o link já vai pelo WhatsApp da loja), a menos que a loja ligue
+    if (!settings?.asaas_notificar_cliente) await silenciarClienteAsaas(apiKey, customerId)
 
     const todayStr = new Date().toISOString().split('T')[0]
     const dueDate = (fiado.due_date || '') > todayStr

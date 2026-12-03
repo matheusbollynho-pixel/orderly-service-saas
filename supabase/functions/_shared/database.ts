@@ -604,6 +604,7 @@ export interface StoreInfo {
   max_por_horario: number;
   asaas_api_key: string | null;
   asaas_api_key_servicos: string | null;
+  asaas_notificar_cliente: boolean;
   boleto_notify_phone_1: string | null;
   boleto_notify_phone_2: string | null;
   tem_estoque: boolean;
@@ -612,7 +613,7 @@ export interface StoreInfo {
 export async function buscarStoreSettings(sb: SupabaseClient, storeId?: string): Promise<StoreInfo> {
   let query = sb
     .from('store_settings')
-    .select('id, company_name, store_address, store_phone, opening_hours, payment_methods, ai_notes, max_agendamentos_dia, max_por_horario, google_maps_url, asaas_api_key, asaas_api_key_servicos, boleto_notify_phone_1, boleto_notify_phone_2, ai_stock_search_enabled');
+    .select('id, company_name, store_address, store_phone, opening_hours, payment_methods, ai_notes, max_agendamentos_dia, max_por_horario, google_maps_url, asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente, boleto_notify_phone_1, boleto_notify_phone_2, ai_stock_search_enabled');
 
   if (storeId) {
     query = query.eq('id', storeId);
@@ -658,6 +659,7 @@ export async function buscarStoreSettings(sb: SupabaseClient, storeId?: string):
     max_por_horario: d?.max_por_horario ?? 1,
     asaas_api_key: d?.asaas_api_key || null,
     asaas_api_key_servicos: d?.asaas_api_key_servicos || null,
+    asaas_notificar_cliente: d?.asaas_notificar_cliente === true,
     boleto_notify_phone_1: d?.boleto_notify_phone_1 || null,
     boleto_notify_phone_2: d?.boleto_notify_phone_2 || null,
     tem_estoque: temEstoque,
