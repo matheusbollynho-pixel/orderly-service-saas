@@ -566,7 +566,30 @@ async function finalizarFiado(fiadoId: string, valor: number, metodo: string, as
     notes: `Pago via Asaas (${asaasPaymentId})`,
   })
 
+  // Nota fiscal do que este pagamento cobriu (só se a loja marcou a forma em Configurações › Nota fiscal)
+  await emitirNotaDoFiado(fiado.store_id, fiadoId)
+
   return { ok: true, fiado_id: fiadoId, amount: valor, method: metodo, status: newStatus }
+}
+
+// Pede a NFC-e do fiado à função fiscal (chamada interna) sem segurar a resposta ao Asaas.
+async function emitirNotaDoFiado(storeId: string | null, fiadoId: string) {
+  if (!storeId) return
+  const { data: cfg } = await supabase.from('store_settings').select('fiscal_ativo, fiscal_auto_formas').eq('id', storeId).maybeSingle()
+  if (!cfg?.fiscal_ativo || !(Array.isArray(cfg.fiscal_auto_formas) && cfg.fiscal_auto_formas.length)) return
+  const pedir = () => fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/fiscal`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ acao: 'emitir_nfce_fiado', fiado_id: fiadoId, store_id: storeId, auto: true }),
+  }).then(async (r) => ({ status: r.status, texto: (await r.text()).slice(0, 300) }))
+  const tarefa = (async () => {
+    let r = await pedir()
+    // Dois pagamentos juntos (serviço e peças): espera a outra nota terminar e tenta de novo
+    if (/sendo montada/.test(r.texto)) { await new Promise((ok) => setTimeout(ok, 4000)); r = await pedir() }
+    console.log('nota do fiado', fiadoId, r.status, r.texto)
+  })().catch((e) => console.error('nota do fiado falhou', fiadoId, e))
+  // @ts-ignore EdgeRuntime existe no runtime do Supabase
+  EdgeRuntime.waitUntil(tarefa)
 }
 
 // ── Servidor ───────────────────────────────────────────────────────────────

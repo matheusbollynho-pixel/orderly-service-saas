@@ -206,7 +206,7 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
                           {NOME_MODELO[n.modelo]}{n.numero ? ` nº ${n.numero}` : ''}{n.serie ? <span className="text-xs text-muted-foreground"> · série {n.serie}</span> : null}
                         </p>
                         <p className="text-[11px] text-muted-foreground">
-                          {dataHora(n.created_at)}{n.destinatario_nome ? ` · ${n.destinatario_nome}` : ''}{n.cpf_cnpj_cliente ? ` · ${fmtCpf(n.cpf_cnpj_cliente)}` : ' · sem CPF'}{n.origem === 'site' ? ' · venda online' : n.origem === 'manual' ? ' · avulsa' : ''}
+                          {dataHora(n.created_at)}{n.destinatario_nome ? ` · ${n.destinatario_nome}` : ''}{n.cpf_cnpj_cliente ? ` · ${fmtCpf(n.cpf_cnpj_cliente)}` : ' · sem CPF'}{n.origem === 'site' ? ' · venda online' : n.origem === 'manual' ? ' · avulsa' : n.origem === 'fiado' ? ' · pagamento de fiado' : ''}
                         </p>
                       </div>
                       <div className="text-right">

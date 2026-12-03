@@ -3,10 +3,14 @@
 //   { acao: 'emitir_nfce', balcao_order_id, cpf? }
 //   { acao: 'atualizar', nota_id }
 //   { acao: 'cancelar', nota_id, motivo }   (mín. 15 caracteres; quem pode estornar)
+//   { acao: 'emitir_nfce_fiado', fiado_id, auto? }  nota do que o fiado já pagou (auto = só formas marcadas na loja)
+//   { acao: 'resumo_nota_fiado', fiado_id }         o que já tem nota, crédito e quanto falta para fechar itens
+//   Chamada interna (aviso de pagamento do Asaas): chave de serviço + store_id no corpo, só emitir_nfce_fiado.
 // A loja é sempre a do usuário logado; módulo fiscal precisa estar ligado na loja.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { strToU8, zipSync } from 'https://esm.sh/fflate@0.8.2'
-import { pecasDaOs } from '../_shared/fiscal/os.ts'
+import { pecasDaOs, qtdDoTexto } from '../_shared/fiscal/os.ts'
+import { liquidoPorUnidade, montarNotaFiado, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
 import { agoraBrasilia, autorizadosXml, montarNfce, montarNfe, spedy, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
 
 const URL = Deno.env.get('SUPABASE_URL')!
@@ -43,14 +47,23 @@ Deno.serve(async (req) => {
   try {
     const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim()
     if (!token) return erro('Não autorizado', 401)
-    const { data: u } = await admin.auth.getUser(token)
-    if (!u?.user) return erro('Não autorizado', 401)
-    // Cliente com o login do usuário: a loja e as permissões vêm do banco, nunca do pedido
-    const comoUsuario = createClient(URL, ANON, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } })
+    // Chamada interna (aviso de pagamento do Asaas): chave de serviço + loja no corpo. Só emite nota de fiado.
+    const interno = !!SERVICE && token === SERVICE
     const p = await req.json().catch(() => null) as Record<string, string> | null
     if (!p?.acao) return erro('Ação não informada')
+    let u: { user: { id: string; email?: string | null } }
+    if (interno) {
+      if (p.acao !== 'emitir_nfce_fiado' || !p.store_id) return erro('Não autorizado', 401)
+      u = { user: { id: '', email: null } }
+    } else {
+      const { data } = await admin.auth.getUser(token)
+      if (!data?.user) return erro('Não autorizado', 401)
+      u = { user: data.user }
+    }
+    // Cliente com o login do usuário: a loja e as permissões vêm do banco, nunca do pedido
+    const comoUsuario = createClient(URL, ANON, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } })
 
-    const { data: minhaLoja } = await comoUsuario.rpc('get_my_store_id')
+    const { data: minhaLoja } = interno ? { data: p.store_id } : await comoUsuario.rpc('get_my_store_id')
     let loja = minhaLoja as string | null
     // Contador: escolhe a loja (store_id), mas só vale se o dono dela liberou o acesso. Só baixa XMLs.
     let comoContador = false
@@ -65,7 +78,7 @@ Deno.serve(async (req) => {
     if (!loja) return erro('Usuário sem loja', 403)
 
     const { data: cfg } = await admin.from('store_settings')
-      .select('fiscal_ativo, fiscal_ambiente, fiscal_ncm_padrao, fiscal_cfop_padrao, fiscal_csosn_padrao, fiscal_origem_padrao, fiscal_regime, fiscal_icms_aliquota, fiscal_pis_cofins_cst, fiscal_pis_aliquota, fiscal_cofins_aliquota, fiscal_fcp_aliquota, fiscal_contador_doc')
+      .select('fiscal_ativo, fiscal_ambiente, fiscal_ncm_padrao, fiscal_cfop_padrao, fiscal_csosn_padrao, fiscal_origem_padrao, fiscal_regime, fiscal_icms_aliquota, fiscal_pis_cofins_cst, fiscal_pis_aliquota, fiscal_cofins_aliquota, fiscal_fcp_aliquota, fiscal_contador_doc, fiscal_auto_formas')
       .eq('id', loja).single()
     if (!cfg?.fiscal_ativo) return erro('O módulo de nota fiscal não está ativo nesta loja.', 403)
     const amb = cfg.fiscal_ambiente as Ambiente
@@ -124,6 +137,12 @@ Deno.serve(async (req) => {
       coluna: 'balcao_order_id' | 'order_id'; id: string; origem: 'balcao' | 'os' | 'site'; nome: string
       itens: ItemVenda[]; desconto: number; formas: { forma: string; valor: number }[]; cpf: string | null; online: boolean
     }
+    const num = (v: unknown) => Number(v) || 0
+    const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
+    const foiProFiado = async (tipo: 'os' | 'balcao', id: string) => {
+      const { data } = await admin.from('fiados').select('id').eq('origin_type', tipo).eq('origin_id', id).eq('store_id', loja).limit(1)
+      return !!data?.length
+    }
     const carregarFonte = async (balcaoId?: string | null, osId?: string | null): Promise<Fonte | string> => {
       if (osId) {
         const { data: os } = await admin.from('service_orders')
@@ -131,6 +150,7 @@ Deno.serve(async (req) => {
           .eq('id', osId).eq('store_id', loja).maybeSingle()
         if (!os) return 'OS não encontrada.'
         if (!['concluida', 'concluida_entregue'].includes(os.status)) return 'Só dá para emitir nota de OS pronta ou entregue.'
+        if (await foiProFiado('os', os.id)) return 'Esta OS foi para o fiado: a nota sai a cada pagamento do fiado (tela Fiados).'
         const pc = pecasDaOs(os.materials ?? [], os.payments ?? [])
         if (!pc.linhas.length) return 'Esta OS não tem peças com valor. A mão de obra vai na nota de serviço (NFS-e).'
         return {
@@ -139,13 +159,21 @@ Deno.serve(async (req) => {
         }
       }
       const { data: venda } = await admin.from('balcao_orders')
-        .select('id, status, discount_amount, payment_method, payment_methods, client_cpf, venda_online, balcao_items(description, quantity, unit_price, product_id)')
+        .select('id, status, discount_amount, payment_method, payment_methods, client_cpf, venda_online, balcao_items(description, quantity, unit_price, product_id, is_service)')
         .eq('id', balcaoId).eq('store_id', loja).maybeSingle()
       if (!venda) return 'Venda não encontrada.'
       if (venda.status !== 'finalizada') return 'Só dá para emitir nota de venda finalizada.'
+      if (await foiProFiado('balcao', venda.id)) return 'Esta venda foi para o fiado: a nota sai a cada pagamento do fiado (tela Fiados).'
+      // Item marcado como serviço não vai na NFC-e (nota de mercadoria); o desconto da venda é dividido pelo peso
+      const todos = (venda.balcao_items ?? []) as { description: string; quantity: number; unit_price: number; product_id: string | null; is_service?: boolean | null }[]
+      const produtos = todos.filter((i) => !i.is_service)
+      if (!produtos.length) return 'Esta venda só tem serviço: não sai NFC-e (mercadoria).'
+      const brutoTudo = todos.reduce((s, i) => s + num(i.quantity) * num(i.unit_price), 0)
+      const brutoProd = produtos.reduce((s, i) => s + num(i.quantity) * num(i.unit_price), 0)
+      const descVenda = num(venda.discount_amount)
       return {
         coluna: 'balcao_order_id', id: venda.id, origem: venda.venda_online ? 'site' : 'balcao', nome: 'venda',
-        itens: await itensComFiscal(venda.balcao_items ?? []), desconto: Number(venda.discount_amount) || 0,
+        itens: await itensComFiscal(produtos), desconto: produtos.length === todos.length || !(brutoTudo > 0) ? descVenda : r2(descVenda * (brutoProd / brutoTudo)),
         formas: formasDaVenda(venda), cpf: venda.client_cpf ?? null, online: !!venda.venda_online,
       }
     }
@@ -205,6 +233,188 @@ Deno.serve(async (req) => {
         const r = await spedy.emitirNfce(amb, await chaveDoEmissor(emissor.id), corpo)
         await salvarRetorno(notaId!, r)
         return resp({ nota_id: notaId, ...r })
+      } catch (e) {
+        await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message).slice(0, 500) }).eq('id', notaId)
+        return erro((e as Error).message, 502)
+      }
+    }
+
+    // ---------------------------------------------------------------- NFC-e do FIADO (sai quando o dinheiro entra)
+    // Cada pagamento do fiado libera crédito de peças; a nota leva os itens que cabem inteiros nesse crédito e as
+    // formas que pagaram (na ordem em que entraram). O que sobra fica de crédito. Serviço e juros não entram.
+    if (p.acao === 'emitir_nfce_fiado' || p.acao === 'resumo_nota_fiado') {
+      if (!interno) {
+        const { data: podeVender } = await comoUsuario.rpc('pode_acao', { acao: 'balcao' })
+        if (podeVender !== true) return erro('Sem permissão de Balcão para emitir nota.', 403)
+      }
+      const { data: fiado } = await admin.from('fiados').select('id, origin_type, origin_id, items, client_cpf, created_at')
+        .eq('id', String(p.fiado_id ?? '')).eq('store_id', loja).maybeSingle()
+      if (!fiado) return erro('Fiado não encontrado.')
+      // Automática (depois de um pagamento): fiado que não dá nota só é pulado, sem erro na tela
+      const auto = String(p.auto) === 'true'
+      const semNota = (msg: string) => auto ? resp({ nota: null, pulou: msg }) : erro(msg)
+
+      // Itens de peça do fiado (com o desconto da venda/OS) e todo dinheiro que entrou para ele
+      const itens: ItemFiadoNota[] = []
+      const pagamentos: PagamentoFiadoNota[] = []
+      let online = false
+      if ((fiado.origin_type === 'balcao' || fiado.origin_type === 'os') && fiado.origin_id) {
+        // Fiado antigo cuja venda/OS já teve nota normal: não declara de novo
+        const { data: jaTem } = await admin.from('notas_fiscais').select('id, status')
+          .eq(fiado.origin_type === 'os' ? 'order_id' : 'balcao_order_id', fiado.origin_id)
+        if ((jaTem ?? []).some((n) => !MORTAS.includes(n.status))) {
+          return semNota(`Esta ${fiado.origin_type === 'os' ? 'OS' : 'venda'} já tem nota fiscal emitida: os pagamentos do fiado não geram outra.`)
+        }
+      }
+      if (fiado.origin_type === 'balcao' && fiado.origin_id) {
+        const { data: v } = await admin.from('balcao_orders')
+          .select('id, discount_amount, payment_methods, venda_online, created_at, balcao_items(id, description, quantity, unit_price, product_id, is_service)')
+          .eq('id', fiado.origin_id).eq('store_id', loja).maybeSingle()
+        if (!v) return erro('Venda do fiado não encontrada.')
+        const linhas = (v.balcao_items ?? []) as { id: string; description: string | null; quantity: number; unit_price: number; product_id: string | null; is_service: boolean | null }[]
+        const bruto = linhas.reduce((s, i) => s + num(i.quantity) * num(i.unit_price), 0)
+        for (const i of linhas) {
+          if (i.is_service || !(num(i.quantity) > 0) || !(num(i.unit_price) > 0)) continue
+          itens.push({ chave: i.id, descricao: String(i.description ?? '').trim() || 'ITEM', quantidade: num(i.quantity), valorUnitario: num(i.unit_price),
+            liquidoUnitario: liquidoPorUnidade(num(i.unit_price), num(v.discount_amount), bruto), productId: i.product_id })
+        }
+        // Pago na hora da venda (antes de ir para o fiado)
+        const antes = (Array.isArray(v.payment_methods) ? v.payment_methods : []) as { method?: string; amount?: number }[]
+        antes.forEach((x, k) => {
+          if (num(x.amount) > 0 && x.method && x.method !== 'fiado') pagamentos.push({ ref: `venda:${v.id}:${k}`, forma: x.method, valor: num(x.amount), conta: null, quando: String(v.created_at) })
+        })
+        online = !!v.venda_online
+      } else if (fiado.origin_type === 'os' && fiado.origin_id) {
+        const { data: os } = await admin.from('service_orders')
+          .select('id, materials(id, descricao, quantidade, valor, is_service, product_id), payments(id, method, amount, discount_amount, created_at, asaas_conta)')
+          .eq('id', fiado.origin_id).eq('store_id', loja).maybeSingle()
+        if (!os) return erro('OS do fiado não encontrada.')
+        const mats = (os.materials ?? []) as { id: string; descricao: string | null; quantidade: string | number | null; valor: number | null; is_service: boolean | null; product_id: string | null }[]
+        const pags = (os.payments ?? []) as { id: string; method: string | null; amount: number | null; discount_amount: number | null; created_at: string; asaas_conta: 'pecas' | 'servicos' | null }[]
+        const bruto = mats.reduce((s, m) => s + Math.max(qtdDoTexto(m.quantidade), 0) * Math.max(num(m.valor), 0), 0)
+        const desconto = pags.reduce((s, x) => s + num(x.discount_amount), 0)
+        for (const m of mats) {
+          const q = qtdDoTexto(m.quantidade)
+          if (m.is_service || !(q > 0) || !(num(m.valor) > 0)) continue
+          itens.push({ chave: m.id, descricao: String(m.descricao ?? '').trim() || 'PEÇA', quantidade: q, valorUnitario: num(m.valor),
+            liquidoUnitario: liquidoPorUnidade(num(m.valor), desconto, bruto), productId: m.product_id })
+        }
+        // Pago na OS antes de ir para o fiado (o que veio depois é o próprio fiado, que está em fiado_payments)
+        const criadoFiado = new Date(fiado.created_at).getTime()
+        for (const x of pags) {
+          if (num(x.amount) > 0 && new Date(x.created_at).getTime() < criadoFiado) {
+            pagamentos.push({ ref: `os:${x.id}`, forma: x.method || 'dinheiro', valor: num(x.amount), conta: x.asaas_conta ?? null, quando: x.created_at })
+          }
+        }
+      } else {
+        // Fiado avulso: só o que é produto do estoque (texto solto, como "saldo anterior", não vira nota)
+        const lista = (Array.isArray(fiado.items) ? fiado.items : []) as { desc?: string; qty?: number; value?: number; inventory_product_id?: string; servico?: boolean }[]
+        lista.forEach((i, k) => {
+          if (!i.inventory_product_id || i.servico || !(num(i.value) > 0)) return
+          itens.push({ chave: `item:${k}`, descricao: String(i.desc ?? '').trim() || 'ITEM', quantidade: num(i.qty) || 1, valorUnitario: num(i.value),
+            liquidoUnitario: num(i.value), productId: i.inventory_product_id })
+        })
+      }
+      if (!itens.length) {
+        return semNota(fiado.origin_type === 'os' ? 'Esta OS não tem peças com valor: não sai NFC-e (a mão de obra vai na nota de serviço).'
+          : fiado.origin_type === 'balcao' ? 'Esta venda só tem serviço: não sai NFC-e.'
+          : 'Este fiado não tem produto do estoque: não sai NFC-e.')
+      }
+      const { data: recebidos } = await admin.from('fiado_payments').select('id, amount, method, asaas_conta, paid_at').eq('fiado_id', fiado.id)
+      for (const x of recebidos ?? []) {
+        if (num(x.amount) > 0 && x.method !== 'fiado') pagamentos.push({ ref: x.id, forma: x.method || 'dinheiro', valor: num(x.amount), conta: x.asaas_conta ?? null, quando: String(x.paid_at ?? '') })
+      }
+
+      type NotaDoFiado = { id: string; status: string; numero: number | null; valor: number | null; created_at: string; fiado_desconto: number | null
+        fiado_itens: { chave: string; descricao: string; quantidade: number; valor_unitario: number; product_id: string | null }[] | null
+        fiado_pagamentos: { ref: string; forma: string; valor: number }[] | null }
+      const lerNotas = async () => {
+        const { data } = await admin.from('notas_fiscais').select('id, status, numero, valor, created_at, fiado_itens, fiado_desconto, fiado_pagamentos')
+          .eq('fiado_id', fiado.id).order('created_at')
+        return (data ?? []) as NotaDoFiado[]
+      }
+      // O que conta como já declarado: toda nota que não morreu (a que deu erro no envio vai ser reenviada igual)
+      const feitas = (ns: NotaDoFiado[]): NotaFiadoFeita[] => ns.filter((n) => !['rejeitada', 'denegada', 'cancelada', 'inutilizada'].includes(n.status))
+        .map((n) => ({
+          itens: (n.fiado_itens ?? []).map((i) => ({ chave: i.chave, quantidade: Number(i.quantidade) || 0 })),
+          pagamentos: (n.fiado_pagamentos ?? []).map((x) => ({ ref: x.ref, valor: Number(x.valor) || 0 })),
+        }))
+      const marcadas = (Array.isArray(cfg.fiscal_auto_formas) ? cfg.fiscal_auto_formas : []) as string[]
+
+      if (p.acao === 'resumo_nota_fiado') {
+        const notas = await lerNotas()
+        const r = montarNotaFiado({ itens, pagamentos, notas: feitas(notas), formas: null })
+        return resp({
+          prevista: r.nota ? { valor: r.nota.valor, itens: r.nota.itens.map((i) => ({ descricao: i.descricao, quantidade: i.quantidade })) } : null,
+          sobra: r.sobra, proximos: r.proximos, pendentes: r.pendentes, formas_auto: marcadas,
+          notas: notas.filter((n) => n.status !== 'montando').map((n) => ({ id: n.id, status: n.status, numero: n.numero, valor: n.valor, created_at: n.created_at })),
+        })
+      }
+
+      if (auto && !marcadas.length) return resp({ nota: null, pulou: 'Nenhuma forma de pagamento marcada para nota automática.' })
+      const { data: emissor } = await admin.from('fiscal_emissores').select('id, uf')
+        .eq('store_id', loja).eq('papel', 'vendas').eq('ambiente', amb).eq('ativo', true).maybeSingle()
+      if (!emissor) return erro('Nenhum CNPJ de vendas configurado para emitir nota nesta loja.')
+      const cpf = String(fiado.client_cpf ?? '').replace(/\D/g, '')
+      const cpfNota = cpf.length === 11 || cpf.length === 14 ? cpf : null
+
+      let notas = await lerNotas()
+      let notaId: string
+      let conteudo: { itens: NonNullable<NotaDoFiado['fiado_itens']>; desconto: number; pagamentos: NonNullable<NotaDoFiado['fiado_pagamentos']> }
+      let extra: Record<string, unknown> = {}
+      // Envio que deu ERRO (a Spedy pode ou não ter recebido): reenvia a MESMA nota, com o mesmo id e conteúdo
+      const reenviar = notas.find((n) => n.status === 'erro' && n.fiado_itens?.length)
+      if (reenviar) {
+        notaId = reenviar.id
+        conteudo = { itens: reenviar.fiado_itens!, desconto: Number(reenviar.fiado_desconto) || 0, pagamentos: reenviar.fiado_pagamentos ?? [] }
+        await admin.from('notas_fiscais').update({ status: 'processando', motivo: null, updated_at: new Date().toISOString() }).eq('id', notaId)
+        extra = { reenviada: true }
+      } else {
+        // Uma montagem por vez neste fiado (trava esquecida há mais de 2 min é descartada)
+        await admin.from('notas_fiscais').delete().eq('fiado_id', fiado.id).eq('status', 'montando')
+          .lt('created_at', new Date(Date.now() - 120_000).toISOString())
+        const { data: nova, error } = await admin.from('notas_fiscais').insert({
+          store_id: loja, emissor_id: emissor.id, modelo: 'nfce', origem: 'fiado', fiado_id: fiado.id, ambiente: amb,
+          status: 'montando', created_by: u.user.id || null, cpf_cnpj_cliente: cpfNota,
+        }).select('id').single()
+        if (error) return erro(error.code === '23505' ? 'Outra nota deste fiado está sendo montada agora. Tente de novo em instantes.' : error.message)
+        notaId = nova.id
+        notas = await lerNotas()
+        const r = montarNotaFiado({ itens, pagamentos, notas: feitas(notas.filter((n) => n.id !== notaId)), formas: auto ? marcadas : null })
+        if (!r.nota) {
+          await admin.from('notas_fiscais').delete().eq('id', notaId)
+          return resp({ nota: null, sobra: r.sobra, proximos: r.proximos, pendentes: r.pendentes })
+        }
+        conteudo = {
+          itens: r.nota.itens.map((i) => ({ chave: i.chave, descricao: i.descricao, quantidade: i.quantidade, valor_unitario: i.valorUnitario, product_id: i.productId })),
+          desconto: r.nota.desconto, pagamentos: r.nota.pagamentos,
+        }
+        await admin.from('notas_fiscais').update({
+          fiado_itens: conteudo.itens, fiado_desconto: conteudo.desconto, fiado_pagamentos: conteudo.pagamentos,
+          status: 'processando', valor: r.nota.valor, updated_at: new Date().toISOString(),
+        }).eq('id', notaId)
+        extra = { sobra: r.sobra, proximos: r.proximos }
+      }
+
+      let corpo
+      try {
+        const itensNota = await itensComFiscal(conteudo.itens.map((i) => ({ description: i.descricao, quantity: Number(i.quantidade), unit_price: Number(i.valor_unitario), product_id: i.product_id ?? null })))
+        corpo = montarNfce({
+          idIntegracao: notaId, itens: itensNota, desconto: conteudo.desconto,
+          pagamentos: conteudo.pagamentos.map((x) => ({ forma: x.forma, valor: Number(x.valor) || 0 })),
+          cpf: cpfNota, online, emitidaEm: agoraBrasilia(), autorizadosXml: autorizadosXml(cfg.fiscal_contador_doc, emissor.uf),
+        }, padroes())
+      } catch (e) {
+        // Nada foi enviado: a nota nova sai do caminho (o crédito volta) e o erro aparece para corrigir o cadastro
+        if (reenviar) await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message) }).eq('id', notaId)
+        else await admin.from('notas_fiscais').delete().eq('id', notaId)
+        return erro((e as Error).message)
+      }
+      await admin.from('notas_fiscais').update({ valor: corpo.total.invoiceAmount }).eq('id', notaId)
+      try {
+        const r = await spedy.emitirNfce(amb, await chaveDoEmissor(emissor.id), corpo)
+        await salvarRetorno(notaId, r)
+        return resp({ nota_id: notaId, valor: corpo.total.invoiceAmount, ...r, ...extra })
       } catch (e) {
         await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message).slice(0, 500) }).eq('id', notaId)
         return erro((e as Error).message, 502)

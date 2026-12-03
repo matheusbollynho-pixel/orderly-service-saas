@@ -5,6 +5,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { sendWhatsAppText } from '@/lib/whatsappService';
 import { useStore } from '@/contexts/StoreContext';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { chamarFiscal, deveEmitirAuto, formasDaNotaAuto, type FiscalAuto } from '@/lib/fiscal';
 
 export interface FiadoItem {
   desc: string;
@@ -81,6 +83,7 @@ export function useFiados() {
   const [fiados, setFiados] = useState<Fiado[]>([]);
   const [loading, setLoading] = useState(true);
   const { storeId } = useStore();
+  const { settings: storeSettings } = useStoreSettings();
   const queryClient = useQueryClient();
 
   // "Carregando" só na primeira vez. Antes toda atualização (voltar pra janela, aviso do tempo real,
@@ -203,6 +206,23 @@ export function useFiados() {
     }
 
     toast.success('Pagamento registrado!');
+    // Nota fiscal do que este pagamento cobriu: só se a forma estiver marcada em Configurações › Nota fiscal
+    const cfgFiscal = storeSettings as { fiscal_ativo?: boolean; fiscal_auto?: FiscalAuto; fiscal_auto_formas?: string[] | null } | null;
+    if (cfgFiscal?.fiscal_ativo && deveEmitirAuto(formasDaNotaAuto(cfgFiscal), [method])) {
+      chamarFiscal<{ status?: string; motivo?: string | null; valor?: number; sobra?: number; pulou?: string }>({ acao: 'emitir_nfce_fiado', fiado_id, auto: true })
+        .then((r) => {
+          if (r.pulou) return; // fiado sem peça (só serviço, avulso sem produto) ou que já teve nota normal
+          if (!r.status) {
+            if ((r.sobra ?? 0) > 0) toast.info(`Sem nota fiscal ainda: R$ ${(r.sobra ?? 0).toFixed(2)} de crédito, não fecha uma peça inteira.`);
+            return;
+          }
+          if (r.status === 'autorizada') toast.success(`Nota fiscal do fiado emitida (R$ ${(r.valor ?? 0).toFixed(2)}).`);
+          else if (r.status === 'rejeitada') toast.error(`Nota fiscal do fiado recusada: ${r.motivo ?? 'veja em Notas fiscais'}`);
+          else toast.success('Nota fiscal do fiado enviada. Aguardando a SEFAZ...');
+        })
+        .catch((e) => toast.error(`Nota fiscal do fiado não saiu: ${(e as Error).message}. Use "Nota fiscal" no menu do fiado.`))
+        .finally(() => queryClient.invalidateQueries({ queryKey: ['resumo-nota-fiado', fiado_id] }));
+    }
     await load();
     return true;
   };

@@ -59,6 +59,10 @@ export function VendasSemNota({ periodo, ambiente, onAbrirVenda }: { periodo: Pe
           .in('balcao_order_id', vendas.slice(i, i + 200).map((v) => v.id))
           .not('status', 'in', '(rejeitada,denegada,cancelada,erro,inutilizada)');
         for (const n of data ?? []) comNota.add(n.balcao_order_id);
+        // Venda que foi para o fiado: a nota sai a cada pagamento do fiado (tela Fiados), não aqui
+        const { data: fds } = await db.from('fiados').select('origin_id').eq('origin_type', 'balcao')
+          .in('origin_id', vendas.slice(i, i + 200).map((v) => v.id));
+        for (const f of fds ?? []) comNota.add(f.origin_id);
       }
       // Desde quando a loja emite nota neste ambiente (para o destaque "devia ter saído")
       const { data: primeira } = await db.from('notas_fiscais').select('created_at').eq('store_id', storeId).eq('ambiente', ambiente)

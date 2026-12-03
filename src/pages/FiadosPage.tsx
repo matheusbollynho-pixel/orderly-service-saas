@@ -37,11 +37,13 @@ import {
   CalendarClock,
   MoreVertical,
   CreditCard,
+  FileText,
 } from 'lucide-react';
 import { format, differenceInDays, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { pedirTexto } from '@/components/v2/Confirmacao';
 import { linksDaCobranca, textoDosLinks } from '@/lib/cobrancasAsaas';
+import { NotaFiscalFiadoDialog, SugestaoValoresNota } from '@/components/fiscal/NotaFiscalFiado';
 
 type FilterTab = 'todos' | 'pendente' | 'vencidos' | 'parcial' | 'pago' | 'juridico';
 
@@ -145,6 +147,8 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
 
   // History dialog
   const [historyFiado, setHistoryFiado] = useState<Fiado | null>(null);
+  // Nota fiscal do fiado (sai a cada pagamento, das peças que o dinheiro cobre)
+  const [notaFiado, setNotaFiado] = useState<Fiado | null>(null);
 
   // Delete confirm
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -154,6 +158,7 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
 
   // Cartão pelo link: parcelas + repassar juros (acréscimo da tabela da loja, em Configurações > Cobrança online)
   const { settings: storeSettings } = useStoreSettings();
+  const fiscalLigado = !!(storeSettings as { fiscal_ativo?: boolean } | null)?.fiscal_ativo;
   const tabelaJuros = (storeSettings as { asaas_acrescimo_parcelas?: Record<string, number> } | null)?.asaas_acrescimo_parcelas ?? null;
   const temTabelaJuros = !!tabelaJuros && Object.keys(tabelaJuros).length > 0;
   const [cartaoFiado, setCartaoFiado] = useState<Fiado | null>(null);
@@ -636,6 +641,11 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
                         <DropdownMenuItem onClick={() => setHistoryFiado(fiado)}>
                           <History className="h-3.5 w-3.5 mr-2" /> Histórico
                         </DropdownMenuItem>
+                        {fiscalLigado && (
+                          <DropdownMenuItem onClick={() => setNotaFiado(fiado)}>
+                            <FileText className="h-3.5 w-3.5 mr-2" /> Nota fiscal
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDeleteConfirmId(fiado.id)}>
                           <Trash2 className="h-3.5 w-3.5 mr-2" /> Excluir
                         </DropdownMenuItem>
@@ -830,6 +840,8 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
       </Dialog>
 
       {/* ── Payment Dialog ──────────────────────────────────────── */}
+      <NotaFiscalFiadoDialog fiadoId={notaFiado?.id ?? null} cliente={notaFiado?.client_name} onClose={() => setNotaFiado(null)} />
+
       <Dialog open={!!paymentFiado} onOpenChange={open => !open && setPaymentFiado(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
@@ -852,6 +864,12 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
                   onChange={e => setPaymentForm(p => ({ ...p, amount: e.target.value }))}
                   className="mt-1"
                 />
+                {fiscalLigado && (
+                  <div className="mt-2">
+                    <SugestaoValoresNota fiadoId={paymentFiado.id} saldo={calcBalance(paymentFiado)}
+                      onEscolher={v => setPaymentForm(p => ({ ...p, amount: v.toFixed(2) }))} />
+                  </div>
+                )}
               </div>
               <div>
                 <Label>Forma de Pagamento</Label>

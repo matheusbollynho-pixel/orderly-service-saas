@@ -8,7 +8,7 @@ export type ModeloNota = 'nfce' | 'nfe' | 'nfse';
 export interface NotaFiscal {
   id: string;
   modelo: ModeloNota;
-  origem: 'balcao' | 'os' | 'site' | 'manual';
+  origem: 'balcao' | 'os' | 'site' | 'manual' | 'fiado';
   balcao_order_id: string | null;
   order_id: string | null;
   ambiente: 'sandbox' | 'producao';
