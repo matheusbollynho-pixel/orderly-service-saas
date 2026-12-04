@@ -216,7 +216,9 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
     isFinalCustomer: true,
     operationType: 'outgoing',
     destination: 'internal',
-    presenceType: v.online ? 'internet' : 'presence',
+    // NFC-e só aceita presencial (1) ou entrega em domicílio (4): "internet" é rejeição 717. Pedido do site com
+    // retirada na loja é presencial; com entrega/envio vai em NF-e (montarNfe troca para internet).
+    presenceType: 'presence',
     operationNature: 'Venda de Mercadoria',
     sendEmailToCustomer: false,
     ...(v.autorizadosXml?.length ? { authorizedPersons: v.autorizadosXml.slice(0, 10) } : {}),
@@ -312,6 +314,7 @@ export function montarNfe(v: VendaNfe, pad: PadroesFiscais) {
   const base = montarNfce({ ...v, cpf: null, online: v.online }, interestadual ? { ...pad, fcpAliquota: null } : pad, aj)
   return {
     ...base,
+    presenceType: v.online ? 'internet' : 'presence',
     isFinalCustomer: consumidorFinal,
     destination: interestadual ? 'interstate' : 'internal',
     receiver: {

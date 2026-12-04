@@ -11,6 +11,10 @@ const dest = (o = {}) => ({
 const venda = (o = {}) => ({ idIntegracao: 'n1', itens: [item()], desconto: 0, pagamentos: [{ forma: 'pix', valor: 100 }], destinatario: dest(), ufEmitente: 'BA', ...o });
 
 describe('NF-e', () => {
+  it('pedido do site continua "internet" na NF-e; venda de balcão é presencial', () => {
+    expect(montarNfe(venda({ online: true }), padSimples).presenceType).toBe('internet');
+    expect(montarNfe(venda(), padSimples).presenceType).toBe('presence');
+  });
   it('venda dentro do estado para lojista com IE: contribuinte, não é consumidor final, CFOP 5102, ICMS 20,5', () => {
     const c = montarNfe(venda(), padNormal);
     expect(c.destination).toBe('internal');

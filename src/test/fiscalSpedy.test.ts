@@ -17,6 +17,10 @@ describe('NFC-e Spedy', () => {
     expect(c.presenceType).toBe('presence');
     expect('receiver' in c).toBe(false);
   });
+  it('pedido do site (retirada) sai presencial: NFC-e com "internet" é rejeição 717', () => {
+    const c = montarNfce({ idIntegracao: 's1', itens: [item()], desconto: 0, pagamentos: [{ forma: 'pix', valor: 56 }], online: true }, pad);
+    expect(c.presenceType).toBe('presence');
+  });
   it('desconto dividido pelo peso de cada item, fechando a conta', () => {
     const c = montarNfce({
       idIntegracao: 'x', desconto: 10,

@@ -143,6 +143,15 @@ Deno.serve(async (req) => {
       const { data } = await admin.from('fiados').select('id').eq('origin_type', tipo).eq('origin_id', id).eq('store_id', loja).limit(1)
       return !!data?.length
     }
+    // Pedido do site com entrega ou envio pelos Correios não pode ir em NFC-e (é só venda presencial): vai em NF-e
+    const entregaDoSite = async (balcaoId: string): Promise<string | null> => {
+      const { data } = await admin.from('loja_pedidos').select('entrega_tipo').eq('balcao_order_id', balcaoId).eq('store_id', loja).limit(1)
+      const tipo = data?.[0]?.entrega_tipo as string | undefined
+      if (tipo === 'local' || tipo === 'correios') {
+        return `Pedido do site com ${tipo === 'correios' ? 'envio pelos Correios' : 'entrega no endereço'}: NFC-e só vale para venda presencial ou retirada na loja. Emita NF-e com o endereço do cliente.`
+      }
+      return null
+    }
     const carregarFonte = async (balcaoId?: string | null, osId?: string | null): Promise<Fonte | string> => {
       if (osId) {
         const { data: os } = await admin.from('service_orders')
@@ -187,6 +196,10 @@ Deno.serve(async (req) => {
       if (!emissor) return erro('Nenhum CNPJ de vendas configurado para emitir nota nesta loja.')
       const fonte = await carregarFonte(p.balcao_order_id, p.order_id)
       if (typeof fonte === 'string') return erro(fonte)
+      if (fonte.online) {
+        const bloqueio = await entregaDoSite(fonte.id)
+        if (bloqueio) return erro(bloqueio)
+      }
 
       // Já tem nota viva desta venda/OS?
       const { data: anteriores } = await admin.from('notas_fiscais').select('id, status, modelo')
@@ -284,6 +297,10 @@ Deno.serve(async (req) => {
           if (num(x.amount) > 0 && x.method && x.method !== 'fiado') pagamentos.push({ ref: `venda:${v.id}:${k}`, forma: x.method, valor: num(x.amount), conta: null, quando: String(v.created_at) })
         })
         online = !!v.venda_online
+        if (online) {
+          const bloqueio = await entregaDoSite(v.id)
+          if (bloqueio) return semNota(bloqueio)
+        }
       } else if (fiado.origin_type === 'os' && fiado.origin_id) {
         const { data: os } = await admin.from('service_orders')
           .select('id, materials(id, descricao, quantidade, valor, is_service, product_id), payments(id, method, amount, discount_amount, created_at, asaas_conta)')
