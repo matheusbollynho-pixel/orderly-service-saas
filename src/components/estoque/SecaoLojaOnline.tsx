@@ -14,6 +14,7 @@ import { enviarFotoLoja, MAX_FOTOS_PRODUTO, useLojaCategorias, useSalvarCategori
 
 export interface CamposLojaOnline {
   site_visivel?: boolean;
+  site_nome?: string | null;
   site_categoria_id?: string | null;
   site_subcategoria_id?: string | null;
   site_descricao?: string | null;
@@ -45,7 +46,7 @@ function lerNumero(v: string): number | null {
 const NENHUMA = '__nenhuma__';
 
 /** Seção "Loja online" do cadastro do produto: mostrar no site, categoria do site, fotos e descrição. */
-export function SecaoLojaOnline({ produto, onChange }: { produto: CamposLojaOnline; onChange: (campo: string, valor: unknown) => void }) {
+export function SecaoLojaOnline({ produto, nomeCadastro, onChange }: { produto: CamposLojaOnline; nomeCadastro?: string; onChange: (campo: string, valor: unknown) => void }) {
   const { storeId } = useStore();
   const { data: categorias = [] } = useLojaCategorias();
   const salvarCategoria = useSalvarCategoria();
@@ -113,6 +114,17 @@ export function SecaoLojaOnline({ produto, onChange }: { produto: CamposLojaOnli
       </div>
 
       <div className={cn('space-y-3', !visivel && 'opacity-60')}>
+        <div>
+          <Label>Nome no site <span className="font-normal text-xs text-muted-foreground">(o que o cliente vê; vazio = usa o nome do cadastro)</span></Label>
+          <Input
+            maxLength={120}
+            value={produto.site_nome ?? ''}
+            onChange={(e) => onChange('site_nome', e.target.value || null)}
+            placeholder={nomeCadastro || 'Ex.: Capa de Pedal Embreagem/Freio – Palio, Siena, Uno'}
+          />
+          <p className="mt-0.5 text-[11px] text-muted-foreground">O balcão e a nota fiscal continuam usando o nome do cadastro.</p>
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
           <div>
             <Label>Categoria do site</Label>

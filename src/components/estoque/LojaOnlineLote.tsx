@@ -12,13 +12,14 @@ import { confirmar } from '@/components/v2/Confirmacao';
 import { useLojaCategorias } from '@/hooks/useLojaOnline';
 import type { CamposLojaOnline } from './SecaoLojaOnline';
 
-export type FiltroSite = 'todos' | 'no_site' | 'fora' | 'sem_foto' | 'sem_categoria' | 'banner';
+export type FiltroSite = 'todos' | 'no_site' | 'fora' | 'sem_foto' | 'sem_nome' | 'sem_categoria' | 'banner';
 
 const FILTROS: { id: FiltroSite; rotulo: string }[] = [
   { id: 'todos', rotulo: 'Todos' },
   { id: 'no_site', rotulo: 'No site' },
   { id: 'fora', rotulo: 'Fora do site' },
   { id: 'sem_foto', rotulo: 'No site sem foto' },
+  { id: 'sem_nome', rotulo: 'No site sem nome do site' },
   { id: 'sem_categoria', rotulo: 'No site sem categoria' },
   { id: 'banner', rotulo: 'No banner' },
 ];
@@ -29,6 +30,7 @@ export function passaFiltroSite(p: CamposLojaOnline, filtro: FiltroSite) {
     case 'no_site': return noSite;
     case 'fora': return !noSite;
     case 'sem_foto': return noSite && !(p.site_fotos?.length);
+    case 'sem_nome': return noSite && !p.site_nome?.trim();
     case 'sem_categoria': return noSite && !p.site_categoria_id;
     case 'banner': return noSite && p.site_banner === true;
     default: return true;

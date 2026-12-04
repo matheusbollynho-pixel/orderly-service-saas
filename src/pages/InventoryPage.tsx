@@ -611,7 +611,7 @@ function ProductFormDialog({ open, product, isEditing, isSaving, usaAlmox, onCha
             </div>
           </section>
 
-          {lojaOnline && <SecaoLojaOnline produto={product as CamposLojaOnline} onChange={onChange} />}
+          {lojaOnline && <SecaoLojaOnline produto={product as CamposLojaOnline} nomeCadastro={product.name} onChange={onChange} />}
 
           {/* Observações */}
           <section>
