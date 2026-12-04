@@ -148,9 +148,28 @@ Deno.serve(async (req) => {
       const { data } = await admin.from('loja_pedidos').select('entrega_tipo').eq('balcao_order_id', balcaoId).eq('store_id', loja).limit(1)
       const tipo = data?.[0]?.entrega_tipo as string | undefined
       if (tipo === 'local' || tipo === 'correios') {
-        return `Pedido do site com ${tipo === 'correios' ? 'envio pelos Correios' : 'entrega no endereço'}: NFC-e só vale para venda presencial ou retirada na loja. Emita NF-e com o endereço do cliente.`
+        return `Pedido do site com ${tipo === 'correios' ? 'envio pelos Correios' : 'entrega no endereço'}: NFC-e só vale para venda presencial ou retirada na loja. Use "Faturar pedido" em Pedidos do site (sai NF-e com o endereço do cliente).`
       }
       return null
+    }
+    // Cidade (código IBGE) pelo CEP: ViaCEP; se falhar, a lista do IBGE da UF pelo nome da cidade (BrasilAPI)
+    const cidadeDoCep = async (cep: string, ufPedido: string, cidadePedido: string): Promise<{ ibge: string; nome: string; uf: string } | null> => {
+      if (cep.length === 8) {
+        try {
+          const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout(6000) })
+          const j = await r.json() as { ibge?: string; localidade?: string; uf?: string; erro?: unknown }
+          if (!j.erro && /^\d{7}$/.test(String(j.ibge ?? ''))) return { ibge: String(j.ibge), nome: String(j.localidade), uf: String(j.uf).toUpperCase() }
+        } catch { /* tenta a outra */ }
+      }
+      const uf = ufPedido.trim().toUpperCase()
+      if (uf.length !== 2 || !cidadePedido.trim()) return null
+      try {
+        const sem = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase().trim()
+        const r = await fetch(`https://brasilapi.com.br/api/ibge/municipios/v1/${uf}`, { signal: AbortSignal.timeout(6000) })
+        const lista = await r.json() as { nome: string; codigo_ibge: string }[]
+        const m = Array.isArray(lista) ? lista.find((x) => sem(x.nome) === sem(cidadePedido)) : null
+        return m ? { ibge: String(m.codigo_ibge), nome: cidadePedido.trim(), uf } : null
+      } catch { return null }
     }
     const carregarFonte = async (balcaoId?: string | null, osId?: string | null): Promise<Fonte | string> => {
       if (osId) {
@@ -184,6 +203,45 @@ Deno.serve(async (req) => {
         coluna: 'balcao_order_id', id: venda.id, origem: venda.venda_online ? 'site' : 'balcao', nome: 'venda',
         itens: await itensComFiscal(produtos), desconto: produtos.length === todos.length || !(brutoTudo > 0) ? descVenda : r2(descVenda * (brutoProd / brutoTudo)),
         formas: formasDaVenda(venda), cpf: venda.client_cpf ?? null, online: !!venda.venda_online,
+      }
+    }
+
+    // ---------------------------------------------------------------- faturar pedido do site
+    // { acao:'faturar_pedido_site', pedido_id }. Depois que a venda do pedido foi finalizada no Balcão:
+    // retirada na loja → NFC-e (presencial); entrega/Correios → NF-e com o endereço e o CPF do pedido, frete
+    // em vFrete e XML/PDF no e-mail do cliente (Spedy). Cai nas ações emitir_nfce / emitir_nfe abaixo.
+    if (p.acao === 'faturar_pedido_site') {
+      const { data: ped } = await admin.from('loja_pedidos')
+        .select('id, numero, status, entrega_tipo, entrega_endereco, cliente_nome, cliente_cpf, cliente_email, cliente_telefone, frete, balcao_order_id')
+        .eq('id', String(p.pedido_id ?? '')).eq('store_id', loja).maybeSingle()
+      if (!ped) return erro('Pedido não encontrado.', 404)
+      if (ped.status === 'cancelado') return erro('Pedido cancelado não é faturado.')
+      if (!ped.balcao_order_id) return erro('Abra o pedido no Balcão e finalize a venda antes de faturar.')
+      const q = p as unknown as Record<string, unknown>
+      const cpf = String(ped.cliente_cpf ?? '').replace(/\D/g, '')
+      if (ped.entrega_tipo === 'retirada') {
+        q.acao = 'emitir_nfce'
+        q.balcao_order_id = ped.balcao_order_id
+        q.cpf = cpf.length === 11 || cpf.length === 14 ? cpf : null
+      } else {
+        const e = (ped.entrega_endereco ?? {}) as Record<string, string | null>
+        if (cpf.length !== 11 && cpf.length !== 14) return erro('O pedido não tem CPF do cliente, e a NF-e de entrega precisa dele. Peça ao cliente e use "NF-e" na venda do Balcão.')
+        const cep = String(e.cep ?? '').replace(/\D/g, '')
+        const cidade = await cidadeDoCep(cep, String(e.uf ?? ''), String(e.cidade ?? ''))
+        if (!cidade) return erro(`Não achei a cidade pelo CEP ${cep || '(vazio)'} do pedido. Use "NF-e" na venda do Balcão e preencha à mão.`)
+        q.acao = 'emitir_nfe'
+        q.balcao_order_id = ped.balcao_order_id
+        q.consumidor_final = true as unknown as string
+        q.destinatario = {
+          documento: cpf, nome: String(ped.cliente_nome ?? '').trim(), ie: null, ieIndicador: 'nao_contribuinte',
+          email: ped.cliente_email || null, telefone: String(ped.cliente_telefone ?? '').replace(/\D/g, '') || null,
+          logradouro: String(e.logradouro ?? '').trim(), numero: String(e.numero ?? '').trim() || 'S/N', complemento: e.complemento || null,
+          bairro: String(e.bairro ?? '').trim(), cep, cidade: cidade.nome, uf: cidade.uf, cidadeIbge: cidade.ibge,
+        }
+        q.frete = Number(ped.frete) || 0
+        q.com_entrega = true
+        q.enviar_email = !!ped.cliente_email
+        q.observacao = `Pedido #${ped.numero} do site - ${ped.entrega_tipo === 'correios' ? 'envio pelos Correios/transportadora' : 'entrega no endereco'}.`
       }
     }
 
@@ -445,6 +503,7 @@ Deno.serve(async (req) => {
       const q = p as unknown as {
         destinatario?: Destinatario; balcao_order_id?: string; order_id?: string; itens?: { descricao: string; quantidade: number; valor_unitario: number; product_id?: string | null }[]
         forma?: string; desconto?: number; consumidor_final?: boolean; observacao?: string
+        frete?: number; com_entrega?: boolean; enviar_email?: boolean
       }
       const { data: podeVender } = await comoUsuario.rpc('pode_acao', { acao: 'balcao' })
       if (podeVender !== true) return erro('Sem permissão de Balcão para emitir nota.', 403)
@@ -478,6 +537,14 @@ Deno.serve(async (req) => {
         itens = f.itens
         desconto = f.desconto
         pagamentos = f.formas
+        // Pedido do site: a "Taxa de entrega" entrou como item avulso na venda; na NF-e ela é frete (vFrete), não mercadoria
+        const frete = r2(Number(q.frete) || 0)
+        if (frete > 0) {
+          const k = itens.findLastIndex((i) => !i.codigo && /^taxa de entrega/i.test(i.descricao) && Math.abs(r2(i.quantidade * i.valorUnitario) - frete) < 0.01)
+          if (k < 0) return erro('Não achei a taxa de entrega na venda do Balcão para lançar como frete. Confira a venda.')
+          itens = itens.filter((_, j) => j !== k)
+          if (!itens.length) return erro('A venda só tem a taxa de entrega.')
+        }
       } else {
         const lista = Array.isArray(q.itens) ? q.itens : []
         if (!lista.length || lista.length > 100) return erro('Informe de 1 a 100 itens.')
@@ -505,7 +572,9 @@ Deno.serve(async (req) => {
         corpo = montarNfe({
           idIntegracao: notaId!, itens, desconto, pagamentos, emitidaEm: agoraBrasilia(),
           destinatario: q.destinatario, ufEmitente, consumidorFinal: q.consumidor_final, observacao: q.observacao ?? null,
-          autorizadosXml: autorizadosXml(cfg.fiscal_contador_doc, ufEmitente),
+          autorizadosXml: autorizadosXml(cfg.fiscal_contador_doc, ufEmitente), online: !!fonte?.online,
+          ...(fonte && q.frete ? { frete: r2(Number(q.frete) || 0) } : {}),
+          ...(q.com_entrega ? { comEntrega: true } : {}), ...(q.enviar_email ? { enviarEmail: true } : {}),
         }, padroes())
       } catch (e) {
         await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message) }).eq('id', notaId)

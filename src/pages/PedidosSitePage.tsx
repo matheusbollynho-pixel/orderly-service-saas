@@ -16,6 +16,7 @@ import {
   type PedidoSite, type StatusPedidoSite,
 } from '@/hooks/useLojaOnline';
 import { ConfigEntregaDialog } from '@/components/estoque/ConfigEntregaDialog';
+import { FaturarPedidoSite } from '@/components/fiscal/FaturarPedidoSite';
 
 const brl = (v: number) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dataHora = (iso: string) => new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -264,13 +265,17 @@ function DetalhePedido({ pedido: p, onClose, onAbrirVenda }: { pedido: PedidoSit
               </p>
               <p className="text-xs text-muted-foreground">
                 {vendaFinalizada ? 'Estoque e caixa já atualizados.'
-                  : 'Abre a venda com os itens, a entrega e o desconto do site. Ao finalizar lá: sai do estoque, entra no caixa, emite a nota fiscal (se ligada) e o pedido fica como pago.'}
+                  : `Abre a venda com os itens, a entrega e o desconto do site. Ao finalizar lá: sai do estoque, entra no caixa e o pedido fica como pago.${p.entrega_tipo === 'retirada' ? '' : ' A nota fiscal sai aqui, em "Faturar pedido", quando for separar o pacote.'}`}
               </p>
               <Button className="h-11 w-full" disabled={abrirNoBalcao.isPending} onClick={irParaBalcao}>
                 {abrirNoBalcao.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Receipt className="h-4 w-4" />}
                 {nota ? 'Ver venda no Balcão' : 'Abrir venda no Balcão'}
               </Button>
             </section>
+          )}
+
+          {nota?.status === 'finalizada' && p.balcao_order_id && p.status !== 'cancelado' && (
+            <FaturarPedidoSite pedidoId={p.id} balcaoOrderId={p.balcao_order_id} entregaTipo={p.entrega_tipo} clienteEmail={p.cliente_email} />
           )}
 
           {aberto && !cancelando && !confirmarConclusao && (

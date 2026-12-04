@@ -257,6 +257,12 @@ export interface VendaNfe extends VendaNfce {
   /** Cliente vai revender/usar na produção? (lojista com IE = sim). Padrão: contribuinte com IE não é consumidor final */
   consumidorFinal?: boolean
   observacao?: string | null
+  /** Frete cobrado do cliente (pedido do site): vai em vFrete, dividido nos itens, e soma no total da nota */
+  frete?: number
+  /** Mercadoria sai para entrega/envio por conta da loja (modFrete 0 = CIF) */
+  comEntrega?: boolean
+  /** A Spedy manda o XML e o PDF para o e-mail do destinatário */
+  enviarEmail?: boolean
 }
 
 const IND_IE = { contribuinte: 'taxPayer', isento: 'exempt', nao_contribuinte: 'nonTaxPayer' } as const
@@ -302,8 +308,9 @@ export function montarNfe(v: VendaNfe, pad: PadroesFiscais) {
   if (ufE.length !== 2) throw new Error('UF da loja emitente não configurada.')
   const interestadual = ufE !== ufD
   const consumidorFinal = v.consumidorFinal ?? indicador !== 'contribuinte'
-  // Venda para consumidor final não contribuinte em outro estado exige DIFAL (partilha do ICMS): ainda não feito
-  if (interestadual && indicador === 'nao_contribuinte') {
+  // Venda para consumidor final não contribuinte em outro estado exige DIFAL (partilha do ICMS) no regime normal: ainda não feito.
+  // Simples Nacional não recolhe DIFAL nessa venda (STF, ADI 5469) e a SEFAZ dispensa o grupo ICMSUFDest para CRT 1 (regra 694).
+  if (interestadual && indicador === 'nao_contribuinte' && pad.regime === 'normal') {
     throw new Error('Venda para outro estado a não contribuinte (DIFAL) ainda não é emitida pelo sistema. Fale com o contador.')
   }
 
@@ -312,8 +319,38 @@ export function montarNfe(v: VendaNfe, pad: PadroesFiscais) {
     : {}
   // FCP é de operação interna; em venda para outro estado não vai
   const base = montarNfce({ ...v, cpf: null, online: v.online }, interestadual ? { ...pad, fcpAliquota: null } : pad, aj)
+
+  // Frete cobrado do cliente: dividido nos itens pelo valor de cada um (o último fecha) e somado ao total.
+  // As formas de pagamento da venda já incluem o frete; se não fecharem, vai tudo na forma principal.
+  const frete = r2(Math.max(0, Number(v.frete) || 0))
+  let items = base.items
+  let total: typeof base.total & { freightAmount?: number } = base.total
+  let payments = base.payments
+  if (frete > 0) {
+    // No regime normal o frete entra na base do ICMS: ainda não feito
+    if (pad.regime === 'normal') throw new Error('NF-e com frete no regime normal (Lucro Presumido/Real) ainda não é emitida pelo sistema. Fale com o suporte.')
+    const soma = items.reduce((s, i) => s + i.totalAmount, 0)
+    let resto = frete
+    items = items.map((i, k) => {
+      const f = k === items.length - 1 ? r2(resto) : r2(soma > 0 ? frete * (i.totalAmount / soma) : 0)
+      resto = r2(resto - f)
+      return { ...i, freightAmount: f }
+    })
+    const valorNota = r2(base.total.invoiceAmount + frete)
+    total = { ...base.total, freightAmount: frete, invoiceAmount: valorNota }
+    const pags = v.pagamentos.filter((p) => p.valor > 0)
+    const somaPags = r2(pags.reduce((s, p) => s + p.valor, 0))
+    payments = pags.length && Math.abs(somaPags - valorNota) < 0.01
+      ? pags.map((p) => ({ method: formaSpedy(p.forma), amount: r2(p.valor) }))
+      : [{ method: formaSpedy(pags[0]?.forma ?? 'dinheiro'), amount: valorNota }]
+  }
   return {
     ...base,
+    items,
+    total,
+    payments,
+    ...(v.comEntrega != null ? { transport: { freightModality: v.comEntrega ? 'byIssuer' : 'free' } } : {}),
+    ...(v.enviarEmail && d.email ? { sendEmailToCustomer: true } : {}),
     presenceType: v.online ? 'internet' : 'presence',
     isFinalCustomer: consumidorFinal,
     destination: interestadual ? 'interstate' : 'internal',

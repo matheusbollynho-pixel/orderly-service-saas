@@ -55,6 +55,37 @@ describe('NF-e', () => {
     expect(() => montarNfe(venda({ destinatario: dest({ ie: '', ieIndicador: 'contribuinte' }) }), padNormal)).toThrow(/sem Inscrição Estadual/);
     expect(() => montarNfe(venda({ destinatario: dest({ ie: '', uf: 'SP' }) }), padNormal)).toThrow(/DIFAL/);
   });
+  it('Simples vendendo para consumidor (CPF) de outro estado: sai, CFOP 6102, sem DIFAL', () => {
+    const c = montarNfe(venda({ destinatario: dest({ documento: '529.982.247-25', nome: 'MARIA', ie: '', ieIndicador: 'nao_contribuinte', uf: 'SP', cidadeIbge: '3550308', cidade: 'SAO PAULO' }) }), padSimples);
+    expect(c.destination).toBe('interstate');
+    expect(c.isFinalCustomer).toBe(true);
+    expect(c.items[0].cfop).toBe(6102);
+    expect(c.items[0].taxes.icms).toEqual({ origin: 0, csosn: 102 });
+    expect(c.receiver.stateTaxNumberIndicator).toBe('nonTaxPayer');
+  });
+  it('pedido do site com frete: frete dividido nos itens, soma no total, pagamento fecha, envio por conta da loja, e-mail', () => {
+    const c = montarNfe(venda({
+      itens: [item({ quantidade: 1, valorUnitario: 30 }), item({ codigo: '002', quantidade: 1, valorUnitario: 70 })],
+      desconto: 5, frete: 20, comEntrega: true, enviarEmail: true, online: true,
+      pagamentos: [{ forma: 'pix', valor: 115 }],
+      destinatario: dest({ documento: '529.982.247-25', ie: '', ieIndicador: 'nao_contribuinte', email: 'cliente@exemplo.com' }),
+    }), padSimples);
+    expect(c.items.map((i) => (i as { freightAmount?: number }).freightAmount)).toEqual([6, 14]);
+    expect(c.total).toMatchObject({ productAmount: 100, discountAmount: 5, freightAmount: 20, invoiceAmount: 115 });
+    expect(c.payments).toEqual([{ method: 'pix', amount: 115 }]);
+    expect(c.transport).toEqual({ freightModality: 'byIssuer' });
+    expect(c.sendEmailToCustomer).toBe(true);
+    expect(c.presenceType).toBe('internet');
+  });
+  it('frete no regime normal ainda trava (entra na base do ICMS)', () => {
+    expect(() => montarNfe(venda({ frete: 10, pagamentos: [{ forma: 'pix', valor: 110 }] }), padNormal)).toThrow(/frete no regime normal/);
+  });
+  it('sem frete nem entrega: nota igual a antes (sem transporte, sem e-mail)', () => {
+    const c = montarNfe(venda(), padSimples);
+    expect('transport' in c).toBe(false);
+    expect(c.sendEmailToCustomer).toBe(false);
+    expect('freightAmount' in c.total).toBe(false);
+  });
   it('autXML: contador da loja; na Bahia sem contador vai a SEFAZ-BA (rejeição 486)', () => {
     expect(autorizadosXml('12.345.678/0001-95', 'BA')).toEqual(['12345678000195']);
     expect(autorizadosXml(null, 'BA')).toEqual([CNPJ_SEFAZ_BA]);
