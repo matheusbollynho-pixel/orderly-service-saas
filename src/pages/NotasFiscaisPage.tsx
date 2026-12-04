@@ -117,6 +117,8 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
     } finally {
       setOcupada(null);
       qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
+      // A tela da venda guarda a nota em cache próprio; sem isso ela segue mostrando "Autorizada" depois de cancelar aqui
+      qc.invalidateQueries({ queryKey: ['nota-venda'] });
     }
   };
   const atualizar = (n: NotaFiscal) => acao(n, { acao: 'atualizar', nota_id: n.id }, 'Status atualizado');
