@@ -21,6 +21,14 @@ describe('NFC-e Spedy', () => {
     const c = montarNfce({ idIntegracao: 's1', itens: [item()], desconto: 0, pagamentos: [{ forma: 'pix', valor: 56 }], online: true }, pad);
     expect(c.presenceType).toBe('presence');
   });
+  it('Simples: CSOSN 101 sai como 102 (NFC-e não aceita 101); 201/202/203 travam com aviso antes de enviar', () => {
+    const c = montarNfce({ idIntegracao: 'c1', itens: [item({ csosn: '101' }), item({ codigo: '002', csosn: '500' })], desconto: 0, pagamentos: [{ forma: 'pix', valor: 112 }] }, pad);
+    expect(c.items[0].taxes.icms).toEqual({ origin: 0, csosn: 102 });
+    expect(c.items[0].cfop).toBe(5102);
+    expect(c.items[1]).toMatchObject({ cfop: 5405, taxes: { icms: { csosn: 500 } } });
+    expect(() => montarNfce({ idIntegracao: 'c2', itens: [item({ descricao: 'ARLA 32', csosn: '202' })], desconto: 0, pagamentos: [{ forma: 'pix', valor: 56 }] }, pad))
+      .toThrow(/CSOSN 202.*ARLA 32.*500/);
+  });
   it('desconto dividido pelo peso de cada item, fechando a conta', () => {
     const c = montarNfce({
       idIntegracao: 'x', desconto: 10,

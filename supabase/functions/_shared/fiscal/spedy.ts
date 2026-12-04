@@ -126,6 +126,14 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
     throw new Error(`Sem NCM (código fiscal do produto): ${faltando.join(', ')}. Cadastre o NCM no produto ou um NCM padrão nas configurações fiscais.`)
   }
   const normal = pad.regime === 'normal'
+  // Simples: 201/202/203 = ICMS ST cobrado NA VENDA (a loja é a substituta) e exige os valores de ST, que o sistema não
+  // calcula. Trava antes de enviar (nota recusada gasta número). Quem revende com ST já pago na compra usa 500.
+  if (!normal) {
+    const stNaVenda = itens.filter((x) => ['201', '202', '203'].includes(String(x.it.csosn || pad.csosn).replace(/\D/g, '')))
+    if (stNaVenda.length) {
+      throw new Error(`CSOSN ${String(stNaVenda[0].it.csosn || pad.csosn)} (ICMS ST cobrado na venda) precisa dos valores de ST, que o sistema não calcula: ${stNaVenda.map((x) => x.it.descricao).join(', ')}. Confira o CSOSN do produto com o contador (ST já pago na compra = 500).`)
+    }
+  }
   if (normal && !aj.icmsRate && itens.some((x) => !itemComSt(x.it.csosn, x.it.cfop)) && !(Number(pad.icmsAliquota) > 0)) {
     throw new Error('Configure a alíquota de ICMS da loja (configurações fiscais) para emitir no regime normal.')
   }
@@ -138,7 +146,9 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
     const origin = it.origem ?? pad.origem
     if (!normal) {
       return {
-        icms: { origin, csosn: Number((it.csosn || pad.csosn).replace(/\D/g, '')) },
+        // 101 (com permissão de crédito) sai como 102: NFC-e não aceita 101 (rejeição 383) e o sistema não informa
+        // o crédito (pCredSN / vCredICMSSN). Venda a consumidor final não tem crédito a passar.
+        icms: { origin, csosn: ((c) => (c === 101 ? 102 : c))(Number((it.csosn || pad.csosn).replace(/\D/g, ''))) },
         pis: { cst: pad.pisCofinsCst },
         cofins: { cst: pad.pisCofinsCst },
       }
