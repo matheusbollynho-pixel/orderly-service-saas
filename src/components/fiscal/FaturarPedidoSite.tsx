@@ -4,17 +4,18 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { FileText, Loader2, ReceiptText, RefreshCw } from 'lucide-react';
+import { FileText, Loader2, MessageCircle, ReceiptText, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf } from '@/lib/fiscal';
 import { useNotaDaVenda } from './NotaFiscalVenda';
 
-export function FaturarPedidoSite({ pedidoId, balcaoOrderId, entregaTipo, clienteEmail }: {
+export function FaturarPedidoSite({ pedidoId, balcaoOrderId, entregaTipo, clienteEmail, clienteTelefone }: {
   pedidoId: string;
   balcaoOrderId: string;
   entregaTipo: 'retirada' | 'local' | 'correios';
   clienteEmail: string | null;
+  clienteTelefone?: string | null;
 }) {
   const qc = useQueryClient();
   const { settings } = useStoreSettings();
@@ -53,6 +54,15 @@ export function FaturarPedidoSite({ pedidoId, balcaoOrderId, entregaTipo, client
   const podeFaturar = !nota || ['rejeitada', 'erro', 'cancelada', 'denegada', 'inutilizada'].includes(nota.status);
   const st = nota ? STATUS_NOTA[nota.status] ?? { nome: nota.status, cor: '' } : null;
   const pdf = nota?.status === 'autorizada' ? urlPdf(nota) : null;
+  // Manda o link da nota pelo WhatsApp do cliente do pedido
+  const whatsapp = () => {
+    if (!pdf || !nota) return;
+    const fone = String(clienteTelefone ?? '').replace(/\D/g, '');
+    const nome = (settings as { company_name?: string } | null)?.company_name ?? '';
+    const texto = `${nome}\nSua nota fiscal${nota.numero ? ` nº ${nota.numero}` : ''} do pedido do site:\n${pdf}`;
+    const destino = fone ? (fone.length <= 11 ? `55${fone}` : fone) : '';
+    window.open(`https://wa.me/${destino}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+  };
 
   return (
     <section className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
@@ -79,9 +89,20 @@ export function FaturarPedidoSite({ pedidoId, balcaoOrderId, entregaTipo, client
             </div>
           )}
           {pdf && (
-            <Button type="button" variant="outline" className="h-10 w-full gap-1.5" onClick={() => window.open(pdf, '_blank', 'noopener')}>
-              <FileText className="h-4 w-4" /> {nota?.modelo === 'nfe' ? 'Imprimir DANFE (vai com o pacote)' : 'Ver / imprimir cupom'}
-            </Button>
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" className="h-10 flex-1 gap-1.5" onClick={() => window.open(pdf, '_blank', 'noopener')}>
+                <FileText className="h-4 w-4" /> {nota?.modelo === 'nfe' ? 'Imprimir DANFE (vai com o pacote)' : 'Ver / imprimir cupom'}
+              </Button>
+              <Button type="button" variant="outline" onClick={whatsapp}
+                className="h-10 flex-1 gap-1.5 text-green-600 border-green-300 hover:bg-green-50 dark:text-green-400 dark:border-green-700 dark:hover:bg-green-950/30">
+                <MessageCircle className="h-4 w-4" /> WhatsApp
+              </Button>
+            </div>
+          )}
+          {nota && emAndamento(nota.status) && (
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Esperando a SEFAZ autorizar. A tela atualiza sozinha.
+            </p>
           )}
           {nota && emAndamento(nota.status) && (
             <Button type="button" variant="outline" className="h-10 w-full gap-1.5" disabled={enviando} onClick={consultar}>

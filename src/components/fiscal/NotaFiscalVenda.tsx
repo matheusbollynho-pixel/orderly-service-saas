@@ -27,7 +27,7 @@ export function useNotaDaVenda(balcaoOrderId: string, ativo: boolean, coluna: 'b
       .subscribe();
     return () => { supabase.removeChannel(canal); };
   }, [balcaoOrderId, ativo, qc, coluna]);
-  return useQuery({
+  const q = useQuery({
     queryKey: ['nota-venda', balcaoOrderId],
     enabled: ativo,
     queryFn: async () => {
@@ -38,6 +38,21 @@ export function useNotaDaVenda(balcaoOrderId: string, ativo: boolean, coluna: 'b
       return lista.find((n) => n.status !== 'cancelada') ?? lista[0] ?? null;
     },
   });
+  // Nota "processando": a Spedy não avisa o sistema quando a SEFAZ autoriza. Consulta sozinha a cada 5 s
+  // (até 2 min) para o cupom, o imprimir e o WhatsApp aparecerem sem o funcionário clicar em "Consultar".
+  const nota = q.data;
+  useEffect(() => {
+    if (!ativo || !nota || !emAndamento(nota.status)) return;
+    let vezes = 0;
+    const t = setInterval(async () => {
+      vezes += 1;
+      if (vezes > 24) { clearInterval(t); return; }
+      try { await chamarFiscal({ acao: 'atualizar', nota_id: nota.id }); } catch { /* tenta de novo na próxima */ }
+      qc.invalidateQueries({ queryKey: ['nota-venda', balcaoOrderId] });
+    }, 5000);
+    return () => clearInterval(t);
+  }, [ativo, nota?.id, nota?.status, balcaoOrderId, qc]); // eslint-disable-line react-hooks/exhaustive-deps
+  return q;
 }
 
 export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone, clientId, clientNome }: {

@@ -281,7 +281,7 @@ function DetalhePedido({ pedido: p, onClose, onAbrirVenda }: { pedido: PedidoSit
           )}
 
           {nota?.status === 'finalizada' && p.balcao_order_id && p.status !== 'cancelado' && (
-            <FaturarPedidoSite pedidoId={p.id} balcaoOrderId={p.balcao_order_id} entregaTipo={p.entrega_tipo} clienteEmail={p.cliente_email} />
+            <FaturarPedidoSite pedidoId={p.id} balcaoOrderId={p.balcao_order_id} entregaTipo={p.entrega_tipo} clienteEmail={p.cliente_email} clienteTelefone={p.cliente_telefone} />
           )}
 
           {aberto && !cancelando && !confirmarConclusao && (
