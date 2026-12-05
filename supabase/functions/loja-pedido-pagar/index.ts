@@ -6,6 +6,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { chaveAsaas } from '../_shared/asaasConta.ts'
 import { asaasRequest, criarCobrancas } from '../_shared/asaasCobrar.ts'
 import { acrescimoParcela, valorComJuros } from '../_shared/jurosParcelamento.ts'
+import { apagarCobrancaPedido, type CobrancaPedido } from '../_shared/lojaCobranca.ts'
+import { MINIMO_ASAAS } from '../_shared/asaasDivisao.ts'
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 
@@ -42,13 +44,33 @@ Deno.serve(async (req) => {
       .select('id, store_id, numero, status, pagamento, total, cliente_nome, cliente_telefone, cliente_cpf, loja_cliente_id, cobranca, loja_clientes!inner(user_id)')
       .eq('id', pedidoId).maybeSingle()
     // Pedido de outra pessoa: responde igual a "não existe"
-    const dono = (p as unknown as { loja_clientes?: { user_id: string } } | null)?.loja_clientes?.user_id
-    if (!p || dono !== user.id) return json({ error: 'Pedido não encontrado' }, 404)
+    const dono = (p as unknown as { loja_clientes?: { user_id: string } } | null)?.loja_clientes?.user_id === user.id
+
+    // Cancelar (cliente dono do pedido ou equipe da loja): apaga a cobrança no Asaas ANTES de cancelar
+    if (body.acao === 'cancelar') {
+      const equipe = !!p && !dono && !!(await admin.from('store_members').select('id')
+        .eq('user_id', user.id).eq('store_id', p.store_id).eq('active', true).maybeSingle()).data
+      if (!p || (!dono && !equipe)) return json({ error: 'Pedido não encontrado' }, 404)
+      if (p.status !== 'novo') return json({ error: dono ? 'Este pedido não pode mais ser cancelado pelo site. Fale com a loja.' : 'Só pedido novo é cancelado por aqui.' }, 409)
+      if (p.cobranca) {
+        const { data: s } = await admin.from('store_settings').select('asaas_api_key, asaas_api_key_servicos').eq('id', p.store_id).maybeSingle()
+        const chave = chaveAsaas(s, 'pecas')
+        const r = chave ? await apagarCobrancaPedido(chave, p.cobranca as CobrancaPedido) : 'erro'
+        if (r === 'paga') return json({ error: 'O pagamento deste pedido já foi feito. Fale com a loja para cancelar e receber o dinheiro de volta.' }, 409)
+        if (r === 'erro') return json({ error: 'Não consegui cancelar agora. Tente de novo em instantes.' }, 503)
+      }
+      const motivo = String(body.motivo ?? '').trim().slice(0, 300) || (dono ? 'Cancelado pelo cliente' : 'Cancelado pela loja')
+      const { data: ok } = await admin.rpc('loja_pedido_cancelar_servidor', { p_pedido_id: p.id, p_motivo: motivo })
+      return ok ? json({ ok: true, status: 'cancelado' }) : json({ error: 'Não consegui cancelar: o pedido mudou. Atualize a página.' }, 409)
+    }
+
+    if (!p || !dono) return json({ error: 'Pedido não encontrado' }, 404)
     if (p.status !== 'novo') return json({ status: p.status })
     if (p.pagamento !== 'pix' && p.pagamento !== 'cartao') return json({ error: 'Este pedido é pago na entrega/retirada.' }, 400)
     const forma = p.pagamento as 'pix' | 'cartao'
     const total = Number(p.total)
     if (!(total > 0)) return json({ error: 'Pedido sem valor' }, 400)
+    if (total < MINIMO_ASAAS) return json({ error: `Pagamento online a partir de R$ ${MINIMO_ASAAS},00. Combine o pagamento com a loja no WhatsApp.` }, 400)
 
     const { data: settings } = await admin.from('store_settings')
       .select('asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente, company_name, asaas_acrescimo_parcelas')

@@ -106,3 +106,6 @@ verify_jwt = false
 
 [functions.asaas-conectar]
 verify_jwt = false
+
+[functions.loja-pedidos-expirar]
+verify_jwt = false

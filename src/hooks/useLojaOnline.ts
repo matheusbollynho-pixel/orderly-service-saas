@@ -194,6 +194,19 @@ export function useMudarStatusPedido() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (a: { id: string; status: StatusPedidoSite; rastreio?: string; motivo?: string }) => {
+      // Pedido novo: cancela pelo servidor, que apaga a cobrança Pix/cartão no Asaas antes (o cliente não paga um cancelado)
+      if (a.status === 'cancelado') {
+        const { data: atual } = await sb.from('loja_pedidos').select('status').eq('id', a.id).maybeSingle();
+        if (atual?.status === 'novo') {
+          const { error } = await supabase.functions.invoke('loja-pedido-pagar', { body: { pedido_id: a.id, acao: 'cancelar', motivo: a.motivo ?? '' } });
+          if (error) {
+            const ctx = (error as { context?: Response }).context;
+            const corpo = ctx && typeof ctx.json === 'function' ? await ctx.json().catch(() => null) : null;
+            throw new Error(corpo?.error ?? 'Não consegui cancelar o pedido.');
+          }
+          return;
+        }
+      }
       const { error } = await sb.rpc('loja_pedido_status', {
         p_pedido_id: a.id, p_status: a.status, p_rastreio: a.rastreio ?? null, p_motivo: a.motivo ?? null,
       });
@@ -373,7 +386,7 @@ export interface PedidoNaoVisto {
 }
 
 /**
- * Pedidos NOVOS do site que este usuário ainda não viu (o aviso aparece até a pessoa ver).
+ * Pedidos do site que precisam da loja (pagar na entrega, ou pago online) e que este usuário ainda não viu.
  * Chega na hora pelo tempo real; se o app estava fechado, aparece ao abrir.
  */
 export function usePedidosNaoVistos(ligado: boolean) {
@@ -407,7 +420,10 @@ export function usePedidosNaoVistos(ligado: boolean) {
       const [{ data: pedidos, error }, { data: vistos }] = await Promise.all([
         sb.from('loja_pedidos')
           .select('id, numero, created_at, cliente_nome, total, entrega_tipo, entrega_nome, pagamento, itens:loja_pedido_itens(quantidade)')
-          .eq('store_id', storeId).eq('status', 'novo')
+          // Precisa da loja: pedido para pagar na entrega/retirada (novo) ou pago online (o Pix/cartão caiu).
+          // Pedido online ainda sem pagamento não avisa: quem age é o cliente.
+          .eq('store_id', storeId)
+          .or('and(status.eq.novo,pagamento.eq.na_entrega),and(status.eq.pago,cobranca.not.is.null)')
           .order('created_at', { ascending: true }).limit(30),
         sb.from('loja_pedidos_vistos').select('pedido_id').eq('user_id', uid),
       ]);
@@ -431,7 +447,7 @@ export function usePedidosNaoVistos(ligado: boolean) {
   return { pedidos: consulta.data ?? [], marcarVistos };
 }
 
-/** Quantos pedidos do site estão esperando a loja (status novo) — para o número na aba. */
+/** Quantos pedidos do site estão esperando a loja (novo p/ pagar na entrega + pago p/ separar) — número na aba. */
 export function useQtdPedidosNovos(ligado: boolean) {
   const { storeId } = useStore();
   return useQuery({
@@ -439,7 +455,9 @@ export function useQtdPedidosNovos(ligado: boolean) {
     enabled: ligado && !!storeId,
     refetchInterval: 60_000,
     queryFn: async () => {
-      const { count } = await sb.from('loja_pedidos').select('id', { count: 'exact', head: true }).eq('store_id', storeId).eq('status', 'novo');
+      // Esperando a loja: novo para pagar na entrega/retirada + pago (separar)
+      const { count } = await sb.from('loja_pedidos').select('id', { count: 'exact', head: true }).eq('store_id', storeId)
+        .or('and(status.eq.novo,pagamento.eq.na_entrega),status.eq.pago');
       return count ?? 0;
     },
   }).data ?? 0;
