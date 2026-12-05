@@ -366,6 +366,13 @@ async function finalizarBalcao(orderId: string, valor: number, metodo: string, a
   if (fetchErr) throw fetchErr
   if (!order) return { skipped: true, reason: 'Nota de balcão não encontrada' }
   if (order.status === 'finalizada') return { skipped: true, reason: 'Nota já finalizada' }
+  // Venda cancelada (ex.: pedido do site cancelado) e o cliente pagou depois: não finaliza nem baixa estoque;
+  // o dinheiro precisa ser devolvido pelo Asaas
+  if (order.status === 'cancelada') {
+    console.error('asaas-webhook: pagamento de venda CANCELADA', orderId, asaasPaymentId, valor)
+    await notifyDono(`⚠️ Pagamento Asaas ${asaasPaymentId} (R$ ${valor.toFixed(2)}) caiu numa venda CANCELADA (${orderId.slice(0, 8)}). Devolver o dinheiro ao cliente.`)
+    return { skipped: true, reason: 'Venda cancelada: devolver o pagamento' }
+  }
 
   const { data: existingCf } = await supabase
     .from('cash_flow')
@@ -380,9 +387,12 @@ async function finalizarBalcao(orderId: string, valor: number, metodo: string, a
     = order.balcao_items ?? []
 
   const subtotal = items.reduce((s, i) => s + i.unit_price * i.quantity, 0)
-  const effectiveTotal = order.discount_pct > 0
+  const calculado = order.discount_pct > 0
     ? subtotal * (1 - order.discount_pct / 100)
     : subtotal
+  // O % de desconto é gravado com 2 casas: em venda grande o recalculado passa centavos do total real
+  // (pedido do site com desconto Pix + frete) e a venda ficava "parcial". O total gravado é a referência.
+  const effectiveTotal = Number(order.total) > 0 ? Math.min(calculado, Number(order.total)) : calculado
 
   const manualPayments: { method: string; amount: number }[] =
     Array.isArray(order.payment_methods) ? order.payment_methods : []

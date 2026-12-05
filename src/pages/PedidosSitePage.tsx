@@ -227,6 +227,12 @@ function DetalhePedido({ pedido: p, onClose, onAbrirVenda }: { pedido: PedidoSit
               <Linha nome="Entrega" valor={p.frete > 0 ? brl(p.frete) : 'Grátis'} />
               <Linha nome="Total" valor={brl(p.total)} forte />
               <p className="pt-1 text-xs text-muted-foreground">Pagamento escolhido: <b>{PAGAMENTO_SITE[p.pagamento] ?? p.pagamento}</b></p>
+              {p.status === 'novo' && p.cobranca && (
+                <p className="mt-1 rounded-md bg-primary/10 p-2 text-xs">
+                  Cliente pagando online ({p.cobranca.forma === 'pix' ? 'Pix' : 'cartão'}). Quando o pagamento cair, a venda
+                  finaliza sozinha (estoque e caixa) e o pedido passa para <b>Pago — separar</b>. Não precisa cobrar.
+                </p>
+              )}
             </div>
           </section>
 

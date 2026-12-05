@@ -162,6 +162,8 @@ export interface PedidoSite {
   pagamento: string; subtotal: number; desconto: number; frete: number; total: number;
   observacao: string | null; rastreio: string | null; motivo_cancelamento: string | null;
   balcao_order_id: string | null;
+  /** Cobrança online (Pix/cartão pelo Asaas) gerada pelo próprio cliente no site */
+  cobranca?: { id: string; forma: 'pix' | 'cartao'; valor: number; link: string | null } | null;
   /** nota do Balcão gerada a partir do pedido (status: aberta | finalizada | fiado | cancelada) */
   nota: { status: string; numero: number } | null;
   itens: PedidoSiteItem[];
