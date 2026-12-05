@@ -300,8 +300,9 @@ export default function ConfigToolsPage() {
       </div>
 
       <Tabs defaultValue={['mensagens', 'ia', 'cobranca', 'ferramentas', 'fiscal'].includes(searchParams.get('aba') || '') ? searchParams.get('aba')! : 'loja'}>
-        {/* Celular: as abas rolam para o lado; PC: cabem inteiras */}
-        <TabsList className="w-full mb-6 justify-start overflow-x-auto overflow-y-hidden scrollbar-hide">
+        {/* Abas que não cabem descem para a linha de baixo (antes rolavam para o lado com a barra escondida
+            e "Equipe"/"Assinatura" ficavam fora da tela sem nenhum sinal de que existiam) */}
+        <TabsList className="w-full mb-6 h-auto flex-wrap justify-start gap-1">
           <TabsTrigger value="loja" className="flex-1 shrink-0 flex items-center gap-2">
             <Store size={15} /> Loja
           </TabsTrigger>
