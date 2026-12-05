@@ -17,6 +17,8 @@ const json = (data: unknown, status = 200) =>
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SEM = (aviso: string) => json({ opcoes: [], aviso })
+// Serviços do Melhor Envio oferecidos no site: 1 PAC, 2 SEDEX, 17 Mini Envios (Correios); 3 .Package, 4 .Com (Jadlog)
+const SERVICOS_ME = '1,2,3,4,17'
 
 type Item = { product_id: string; quantidade: number }
 
@@ -80,6 +82,9 @@ Deno.serve(async (req) => {
     })
     const pedido = JSON.stringify({
       from: { postal_code: lc.origem_cep }, to: { postal_code: cep }, products: produtos,
+      // Sem "services" a API só devolve Correios. Pede Correios (PAC, SEDEX, Mini Envios) e Jadlog (.Package, .Com):
+      // as duas com agência para postar em Paulo Afonso (LATAM, Loggi, Azul, J&T não têm — conferido 05/12/2026)
+      services: SERVICOS_ME,
       options: { receipt: false, own_hand: false },
     })
 
