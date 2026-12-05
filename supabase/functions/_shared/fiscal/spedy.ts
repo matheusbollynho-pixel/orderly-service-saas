@@ -92,6 +92,14 @@ export function agoraBrasilia(d = new Date()): string {
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100
+// GTIN válido (8, 12, 13 ou 14 dígitos com dígito verificador certo); inválido vai como "SEM GTIN" para não dar rejeição
+const gtinValido = (c: string | null | undefined) => {
+  if (!c || !/^(\d{8}|\d{12,14})$/.test(c)) return false
+  const d = c.split('').map(Number)
+  const dv = d.pop()!
+  const soma = d.reverse().reduce((s, n, i) => s + n * (i % 2 === 0 ? 3 : 1), 0)
+  return (10 - (soma % 10)) % 10 === dv
+}
 
 /** Forma de pagamento do app → enum da Spedy */
 export function formaSpedy(forma: string): string {
@@ -188,7 +196,7 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
     resto = r2(resto - d)
     const liquido = r2(x.total - d)
     const unidade = (x.it.unidade || 'UN').toUpperCase().slice(0, 6)
-    const gtin = x.it.gtin && /^\d{8,14}$/.test(x.it.gtin) ? x.it.gtin : undefined
+    const gtin = gtinValido(x.it.gtin) ? x.it.gtin! : undefined
     return {
       code: (x.it.codigo || '').slice(0, 60) || 'ITEM',
       ...(gtin ? { gtinCode: gtin } : {}),
@@ -218,7 +226,7 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
   const soma = r2(pags.reduce((s, p) => s + p.valor, 0))
   const payments = pags.length && Math.abs(soma - totalNota) < 0.01
     ? pags.map((p) => ({ method: formaSpedy(p.forma), amount: r2(p.valor) }))
-    : [{ method: formaSpedy(pags[0]?.forma ?? 'dinheiro'), amount: totalNota }]
+    : [{ method: formaSpedy(pags[0]?.forma ?? v.pagamentos[0]?.forma ?? 'dinheiro'), amount: totalNota }]
   const cpf = (v.cpf || '').replace(/\D/g, '')
   return {
     integrationId: v.idIntegracao,
@@ -352,7 +360,7 @@ export function montarNfe(v: VendaNfe, pad: PadroesFiscais) {
     const somaPags = r2(pags.reduce((s, p) => s + p.valor, 0))
     payments = pags.length && Math.abs(somaPags - valorNota) < 0.01
       ? pags.map((p) => ({ method: formaSpedy(p.forma), amount: r2(p.valor) }))
-      : [{ method: formaSpedy(pags[0]?.forma ?? 'dinheiro'), amount: valorNota }]
+      : [{ method: formaSpedy(pags[0]?.forma ?? v.pagamentos[0]?.forma ?? 'dinheiro'), amount: valorNota }]
   }
   return {
     ...base,

@@ -490,6 +490,11 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
   // se o produto já está na nota, soma 1 na mesma linha.
   const handleEnterDescricao = async () => {
     const lido = !selectedProduct ? produtoPeloCodigo(activeProducts, newDesc) : null;
+    // Só números e nenhum produto com esse código: é leitura de código não cadastrado, não item digitado
+    if (!lido && !selectedProduct && /^\d{8,14}$/.test(newDesc.trim())) {
+      toast.error(`Código ${newDesc.trim()} não cadastrado. Busque o produto pelo nome ou cadastre o código no estoque.`);
+      return;
+    }
     if (!lido) { handleAddItem(); return; }
     const naNota = items.find(i => i.type === 'estoque' && i.product_id === lido.id);
     setShowSuggestions(false);
@@ -513,11 +518,21 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
     if (selectedProduct) {
       const alreadyInCart = items.find(i => i.product_id === selectedProduct.id);
       const qtdNoCarrinho = alreadyInCart ? alreadyInCart.quantity : 0;
-      if (qty + qtdNoCarrinho > selectedProduct.stock_current) {
-        toast.error(`Estoque insuficiente (disponível: ${selectedProduct.stock_current - qtdNoCarrinho} ${selectedProduct.unit})`);
+      effectivePrice = price || precoDe(selectedProduct);
+      if (effectivePrice <= 0) {
+        // Sem preço de venda no cadastro: não vende pelo custo nem por R$ 0 sem ninguém perceber
+        setSelectedProduct(selectedProduct);
+        setNewDesc(stripAccents(selectedProduct.name));
+        setShowSuggestions(false);
+        toast.error('Produto sem preço de venda. Digite o valor e clique em Add.');
         return;
       }
-      effectivePrice = price || precoDe(selectedProduct) || (selectedProduct.cost_price ?? 0);
+      // Estoque do sistema pode estar desatualizado (antes do balanço): avisa, mas deixa vender
+      if (qty + qtdNoCarrinho > selectedProduct.stock_current && !(await confirmar({
+        titulo: 'Estoque do sistema zerado para este produto',
+        descricao: `${stripAccents(selectedProduct.name)}: o sistema mostra ${Math.max(0, selectedProduct.stock_current - qtdNoCarrinho)} ${selectedProduct.unit} disponível. Se o produto está na mão, pode vender (o estoque fica negativo até o próximo ajuste).`,
+        verbo: 'Vender mesmo assim',
+      }))) return;
       const normal = Number(selectedProduct.sale_price) || 0;
       // Saiu com o preço do tipo (não digitado à mão): guarda o normal para destacar na nota
       const comTipo = !!tipoEfetivo && Math.abs(effectivePrice - precoDe(selectedProduct)) < 0.005 && effectivePrice < normal - 0.004;
@@ -532,6 +547,7 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
         ...(comTipo ? { preco_tabela: normal, tipo_preco: tipoEfetivo!.nome } : {}),
       });
     } else {
+      if (price <= 0) { toast.error('Informe o valor do item'); return; }
       // Item digitado: cliente com tipo (Lojista etc.) leva o desconto % em cima do valor
       const final = digitadoParaCliente(price, tipoEfetivo);
       effectivePrice = final;
@@ -569,7 +585,11 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
       }
       if (item.type === 'estoque' && item.product_id) {
         const prod = products.find(p => p.id === item.product_id);
-        if (prod && qty > prod.stock_current) { toast.error(`Estoque máximo: ${prod.stock_current} ${prod.unit}`); return; }
+        if (prod && qty > prod.stock_current && qty > item.quantity && !(await confirmar({
+          titulo: 'Quantidade maior que o estoque do sistema',
+          descricao: `O sistema mostra ${prod.stock_current} ${prod.unit}. Se o produto está na mão, pode vender (o estoque fica negativo até o próximo ajuste).`,
+          verbo: 'Vender mesmo assim',
+        }))) return;
       }
       await updateItem({ id: itemId, quantity: qty });
       const sub = items.reduce((s, i) => s + (i.id === itemId ? qty : i.quantity) * i.unit_price, 0);
