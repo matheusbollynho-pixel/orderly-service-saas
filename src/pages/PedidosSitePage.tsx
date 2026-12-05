@@ -308,9 +308,17 @@ function DetalhePedido({ pedido: p, onClose, onAbrirVenda }: { pedido: PedidoSit
                   <Check className="h-4 w-4" /> Entregue — concluir pedido
                 </Button>
               )}
-              <Button variant="outline" className="h-10 w-full text-red-400" onClick={() => setCancelando(true)}>
-                <Ban className="h-4 w-4" /> Cancelar pedido
-              </Button>
+              {p.status === 'enviado' && p.entrega_tipo !== 'retirada' ? (
+                // Trava (também no banco): saiu para entrega não cancela; devolução é pela venda no Balcão
+                <p className="flex gap-1.5 text-xs text-muted-foreground">
+                  <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  Pedido já saiu para entrega: não pode mais ser cancelado. Se o cliente devolver, use "Devolver item" na venda do Balcão.
+                </p>
+              ) : (
+                <Button variant="outline" className="h-10 w-full text-red-400" onClick={() => setCancelando(true)}>
+                  <Ban className="h-4 w-4" /> Cancelar pedido
+                </Button>
+              )}
               <p className="flex gap-1.5 text-xs text-muted-foreground">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 Os produtos ficam reservados no site até a venda ser finalizada no Balcão (ou o pedido cancelado).
