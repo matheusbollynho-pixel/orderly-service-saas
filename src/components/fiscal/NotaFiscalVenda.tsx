@@ -9,7 +9,7 @@ import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fmtCpf } from '@/lib/precoCliente';
-import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, type NotaFiscal } from '@/lib/fiscal';
+import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, type NotaFiscal, abrirPdf } from '@/lib/fiscal';
 import { NovaNfe } from './NovaNfe';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -141,7 +141,7 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
           )}
           {nota?.status === 'autorizada' && pdf && (
             <div className="flex gap-2">
-              <Button type="button" variant="outline" className="flex-1 h-9 gap-1.5 text-sm" onClick={() => window.open(pdf, '_blank', 'noopener')}>
+              <Button type="button" variant="outline" className="flex-1 h-9 gap-1.5 text-sm" onClick={() => abrirPdf(pdf)}>
                 <FileText className="h-4 w-4" /> Ver / imprimir
               </Button>
               <Button type="button" variant="outline" onClick={whatsapp}

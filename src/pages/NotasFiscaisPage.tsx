@@ -22,8 +22,7 @@ import { NovaNfe } from '@/components/fiscal/NovaNfe';
 import { VendasSemNota } from '@/components/fiscal/VendasSemNota';
 import { semAcento } from '@/lib/navegacao';
 import {
-  NOME_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, urlXml, type NotaFiscal, type StatusNota,
-} from '@/lib/fiscal';
+  NOME_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, urlXml, type NotaFiscal, type StatusNota, abrirPdf } from '@/lib/fiscal';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -225,7 +224,7 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       {n.status === 'autorizada' && pdf && (
                         <>
-                          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => window.open(pdf, '_blank', 'noopener')}><FileText className="h-3.5 w-3.5" /> PDF</Button>
+                          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => abrirPdf(pdf)}><FileText className="h-3.5 w-3.5" /> PDF</Button>
                           {xml && <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => window.open(xml, '_blank', 'noopener')}><FileCode className="h-3.5 w-3.5" /> XML</Button>}
                           <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => whatsapp(n)}><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</Button>
                         </>

@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { FileText, Loader2, MessageCircle, ReceiptText, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
-import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf } from '@/lib/fiscal';
+import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, abrirPdf } from '@/lib/fiscal';
 import { useNotaDaVenda } from './NotaFiscalVenda';
 
 export function FaturarPedidoSite({ pedidoId, balcaoOrderId, entregaTipo, clienteEmail, clienteTelefone }: {
@@ -90,7 +90,7 @@ export function FaturarPedidoSite({ pedidoId, balcaoOrderId, entregaTipo, client
           )}
           {pdf && (
             <div className="flex gap-2">
-              <Button type="button" variant="outline" className="h-10 flex-1 gap-1.5" onClick={() => window.open(pdf, '_blank', 'noopener')}>
+              <Button type="button" variant="outline" className="h-10 flex-1 gap-1.5" onClick={() => abrirPdf(pdf)}>
                 <FileText className="h-4 w-4" /> {nota?.modelo === 'nfe' ? 'Imprimir DANFE (vai com o pacote)' : 'Ver / imprimir cupom'}
               </Button>
               <Button type="button" variant="outline" onClick={whatsapp}

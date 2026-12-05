@@ -52,6 +52,24 @@ const base = (amb: NotaFiscal['ambiente']) => (amb === 'producao' ? 'https://api
 const caminho: Record<ModeloNota, string> = { nfce: 'consumer-invoices', nfe: 'product-invoices', nfse: 'service-invoices' };
 
 export const urlPdf = (n: NotaFiscal) => (n.fornecedor_nota_id ? `${base(n.ambiente)}/${caminho[n.modelo]}/${n.fornecedor_nota_id}/pdf` : null);
+/**
+ * Abre o PDF da nota (cupom/DANFE) numa aba nova, no visualizador do navegador, para ver e imprimir.
+ * A Spedy manda o PDF como "baixar" (attachment): abrir o link direto só salvava em Downloads sem mostrar.
+ * Busca o arquivo (a Spedy libera CORS) e abre como PDF; se falhar, cai no link direto.
+ */
+export async function abrirPdf(url: string) {
+  const aba = window.open('', '_blank');   // abre já no clique (senão o navegador bloqueia como pop-up)
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(String(r.status));
+    const blob = new Blob([await r.arrayBuffer()], { type: 'application/pdf' });
+    const local = URL.createObjectURL(blob);
+    if (aba) aba.location.href = local; else window.open(local, '_blank');
+    setTimeout(() => URL.revokeObjectURL(local), 5 * 60_000);
+  } catch {
+    if (aba) aba.location.href = url; else window.open(url, '_blank', 'noopener');
+  }
+}
 export const urlXml = (n: NotaFiscal) => (n.fornecedor_nota_id ? `${base(n.ambiente)}/${caminho[n.modelo]}/${n.fornecedor_nota_id}/xml` : null);
 
 /** Chama a função do servidor e devolve o erro já em português. */
