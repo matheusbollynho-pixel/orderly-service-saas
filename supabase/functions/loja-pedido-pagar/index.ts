@@ -41,7 +41,7 @@ Deno.serve(async (req) => {
     if (!UUID.test(pedidoId)) return json({ error: 'Pedido inválido' }, 400)
 
     const { data: p } = await admin.from('loja_pedidos')
-      .select('id, store_id, numero, status, pagamento, total, cliente_nome, cliente_telefone, cliente_cpf, loja_cliente_id, cobranca, loja_clientes!inner(user_id)')
+      .select('id, store_id, numero, status, pagamento, total, cliente_nome, cliente_telefone, cliente_cpf, loja_cliente_id, cobranca, balcao_order_id, loja_clientes!inner(user_id)')
       .eq('id', pedidoId).maybeSingle()
     // Pedido de outra pessoa: responde igual a "não existe"
     const dono = (p as unknown as { loja_clientes?: { user_id: string } } | null)?.loja_clientes?.user_id === user.id
@@ -95,9 +95,11 @@ Deno.serve(async (req) => {
       return { imagem: (qr?.encodedImage as string) ?? null, copiaCola: (qr?.payload as string) ?? null }
     }
 
-    // Já tem cobrança: se ainda está em aberto e com o mesmo valor, reaproveita (cliente voltou para pagar)
+    // Já tem cobrança: se ainda está em aberto e com o mesmo valor, reaproveita (cliente voltou para pagar).
+    // Só se a venda do Balcão ainda existe: se a loja cancelou a venda (balcao_order_id volta a null), a cobrança
+    // antiga aponta para uma venda morta; o pagamento não finalizaria nada. Aí apaga e gera outra.
     const atual = p.cobranca as Cobranca | null
-    if (atual?.id && atual.forma === forma && (atual.parcelas ?? 1) === parcelas) {
+    if (atual?.id && p.balcao_order_id && atual.forma === forma && (atual.parcelas ?? 1) === parcelas) {
       const c = await asaasRequest(chave, 'GET', `/payments/${atual.id}`).catch(() => null)
       if (c && ['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'].includes(c.status)) return json({ status: 'pago' })
       if (c && c.status === 'PENDING' && (atual.com_juros || Math.abs(Number(atual.valor) - total) < 0.005)) {
