@@ -223,6 +223,8 @@ export interface LojaConfig {
   origem_cep: string | null;        // CEP de onde a loja posta (Melhor Envio)
   correios_dias_extra: number;      // dias somados ao prazo da transportadora (separar/postar)
   pix_desconto_pct: number;
+  cartao_parcelas_max: number;      // cartão no site: até quantas parcelas
+  cartao_sem_juros_ate: number;     // até quantas a loja paga a taxa (acima disso o cliente paga o acréscimo)
 }
 
 export const CONFIG_PADRAO: Omit<LojaConfig, 'store_id'> = {
@@ -239,6 +241,8 @@ export const CONFIG_PADRAO: Omit<LojaConfig, 'store_id'> = {
   origem_cep: null,
   correios_dias_extra: 1,
   pix_desconto_pct: 0,
+  cartao_parcelas_max: 1,
+  cartao_sem_juros_ate: 1,
 };
 
 export function useLojaConfig() {
@@ -257,6 +261,8 @@ export function useLojaConfig() {
         pix_desconto_pct: Number(c.pix_desconto_pct) || 0,
         origem_cep: c.origem_cep ?? null,
         correios_dias_extra: c.correios_dias_extra == null ? 1 : Number(c.correios_dias_extra),
+        cartao_parcelas_max: Number(c.cartao_parcelas_max) || 1,
+        cartao_sem_juros_ate: Number(c.cartao_sem_juros_ate) || 1,
       };
     },
   });

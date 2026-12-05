@@ -88,3 +88,30 @@ BEGIN
   END IF;
   RETURN public.loja_pedido_venda(p_pedido_id);
 END $function$;
+
+-- 4) Cartão no site: até quantas parcelas e até quantas SEM juros (a loja paga a taxa). Acima disso o cliente
+--    paga o acréscimo da tabela "Repassar juros" (store_settings.asaas_acrescimo_parcelas). Padrão: só à vista.
+ALTER TABLE public.loja_config
+  ADD COLUMN IF NOT EXISTS cartao_parcelas_max  int NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS cartao_sem_juros_ate int NOT NULL DEFAULT 1;
+DO $$ BEGIN
+  ALTER TABLE public.loja_config ADD CONSTRAINT loja_config_cartao_parcelas_ck
+    CHECK (cartao_parcelas_max BETWEEN 1 AND 12 AND cartao_sem_juros_ate BETWEEN 1 AND 12);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- O site lê as parcelas e o % de acréscimo de cada uma (para mostrar "3x de R$ X sem juros" / "6x de R$ Y")
+CREATE OR REPLACE FUNCTION public.loja_online_parcelas(p_store_id uuid)
+RETURNS jsonb
+LANGUAGE sql
+STABLE SECURITY DEFINER
+SET search_path TO 'public'
+AS $function$
+  SELECT jsonb_build_object(
+           'max', COALESCE(c.cartao_parcelas_max, 1),
+           'sem_juros_ate', LEAST(COALESCE(c.cartao_sem_juros_ate, 1), COALESCE(c.cartao_parcelas_max, 1)),
+           'acrescimos', COALESCE(s.asaas_acrescimo_parcelas::jsonb, '{}'::jsonb))
+    FROM store_settings s LEFT JOIN loja_config c ON c.store_id = s.id
+   WHERE s.id = p_store_id AND s.loja_online_ativa AND s.active;
+$function$;
+REVOKE ALL ON FUNCTION public.loja_online_parcelas(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.loja_online_parcelas(uuid) TO anon, authenticated;

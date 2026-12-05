@@ -5,6 +5,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { chaveAsaas } from '../_shared/asaasConta.ts'
 import { asaasRequest, criarCobrancas } from '../_shared/asaasCobrar.ts'
+import { acrescimoParcela, valorComJuros } from '../_shared/jurosParcelamento.ts'
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 
@@ -22,7 +23,7 @@ function venceEm(dias: number) {
   return d.toISOString().slice(0, 10)
 }
 
-type Cobranca = { id: string; forma: 'pix' | 'cartao'; valor: number; link: string | null; pix_copia_cola: string | null; criada_em: string }
+type Cobranca = { id: string; parcelamento_id?: string | null; forma: 'pix' | 'cartao'; parcelas: number; com_juros: boolean; valor: number; link: string | null; pix_copia_cola: string | null; criada_em: string }
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
@@ -50,10 +51,22 @@ Deno.serve(async (req) => {
     if (!(total > 0)) return json({ error: 'Pedido sem valor' }, 400)
 
     const { data: settings } = await admin.from('store_settings')
-      .select('asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente, company_name')
+      .select('asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente, company_name, asaas_acrescimo_parcelas')
       .eq('id', p.store_id).maybeSingle()
     const chave = chaveAsaas(settings, 'pecas')
     if (!chave) return json({ error: 'A loja ainda não ativou o pagamento online. Fale com a loja no WhatsApp.' }, 400)
+
+    // Parcelas: o cliente escolhe; a regra (máximo e "sem juros até") é da loja e conferida aqui, nunca no navegador
+    const { data: lc } = await admin.from('loja_config').select('cartao_parcelas_max, cartao_sem_juros_ate').eq('store_id', p.store_id).maybeSingle()
+    const maxParc = Math.min(12, Math.max(1, Number(lc?.cartao_parcelas_max) || 1))
+    const semJurosAte = Math.min(maxParc, Math.max(1, Number(lc?.cartao_sem_juros_ate) || 1))
+    const parcelas = forma === 'cartao' ? Math.trunc(Number(body.parcelas) || 1) : 1
+    if (parcelas < 1 || parcelas > maxParc) return json({ error: `Parcelamento em até ${maxParc}x.` }, 400)
+    const comJuros = parcelas > semJurosAte
+    const pctJuros = comJuros ? acrescimoParcela(settings?.asaas_acrescimo_parcelas as Record<string, number> | null, parcelas) : null
+    if (comJuros && pctJuros == null) {
+      return json({ error: `Parcelamento em ${parcelas}x indisponível. Escolha até ${semJurosAte}x.` }, 400)
+    }
 
     const imagemPix = async (id: string) => {
       const qr = await asaasRequest(chave, 'GET', `/payments/${id}/pixQrCode`).catch(() => null)
@@ -62,16 +75,18 @@ Deno.serve(async (req) => {
 
     // Já tem cobrança: se ainda está em aberto e com o mesmo valor, reaproveita (cliente voltou para pagar)
     const atual = p.cobranca as Cobranca | null
-    if (atual?.id && atual.forma === forma && Math.abs(Number(atual.valor) - total) < 0.005) {
+    if (atual?.id && atual.forma === forma && (atual.parcelas ?? 1) === parcelas) {
       const c = await asaasRequest(chave, 'GET', `/payments/${atual.id}`).catch(() => null)
       if (c && ['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'].includes(c.status)) return json({ status: 'pago' })
-      if (c && c.status === 'PENDING' && Math.abs(Number(c.value) - total) < 0.005) {
+      if (c && c.status === 'PENDING' && (atual.com_juros || Math.abs(Number(atual.valor) - total) < 0.005)) {
         const pix = forma === 'pix' ? await imagemPix(atual.id) : { imagem: null, copiaCola: null }
         return json({ cobranca: { ...atual, pix_copia_cola: pix.copiaCola ?? atual.pix_copia_cola }, pix_imagem: pix.imagem })
       }
     }
     // Cobrança antiga que não serve mais: apaga no Asaas antes de criar outra (nunca duas em aberto para o mesmo pedido)
-    if (atual?.id) await asaasRequest(chave, 'DELETE', `/payments/${atual.id}`).catch(() => null)
+    if (atual?.id) {
+      await asaasRequest(chave, 'DELETE', atual.parcelamento_id ? `/installments/${atual.parcelamento_id}` : `/payments/${atual.id}`).catch(() => null)
+    }
 
     // Venda no Balcão com os itens do pedido (a cobrança aponta para ela; o webhook finaliza quando pagar)
     const { data: vendaId, error: eVenda } = await admin.rpc('loja_pedido_venda', { p_pedido_id: p.id })
@@ -92,16 +107,22 @@ Deno.serve(async (req) => {
       cliente: { nome: p.cliente_nome, telefone: p.cliente_telefone ?? '', cpf: p.cliente_cpf, referencia: `site_${p.loja_cliente_id}` },
       billingType: forma === 'pix' ? 'PIX' : 'CREDIT_CARD',
       dueDate: venceEm(1),
-      parcelas: 1,
-      repassarJuros: false,
+      parcelas,
+      repassarJuros: comJuros,
       descricao: `Pedido #${p.numero} - ${settings?.company_name || 'Loja'}`,
       externalReference: vendaId as string,
     })
     const c = r.cobrancas[0]
     if (!c) return json({ error: r.avisos[0] ?? 'Não consegui gerar a cobrança.' }, 500)
 
+    // Parcelado: o Asaas devolve a 1ª parcela; guarda o id do parcelamento (para apagar tudo se o cliente trocar)
+    const parcelamentoId = parcelas > 1
+      ? ((await asaasRequest(chave, 'GET', `/payments/${c.charge_id}`).catch(() => null))?.installment as string | undefined) ?? null
+      : null
     const cobranca: Cobranca = {
-      id: c.charge_id, forma, valor: Number(c.valor), link: c.invoice_url, pix_copia_cola: c.pix_copia_cola,
+      id: c.charge_id, parcelamento_id: parcelamentoId, forma, parcelas, com_juros: comJuros,
+      // valor TOTAL que o cliente paga (com o acréscimo, se tiver); calculado igual ao criarCobrancas
+      valor: comJuros ? valorComJuros(total, pctJuros!) : total, link: c.invoice_url, pix_copia_cola: c.pix_copia_cola,
       criada_em: new Date().toISOString(),
     }
     await admin.from('loja_pedidos').update({ cobranca, updated_at: new Date().toISOString() }).eq('id', p.id)

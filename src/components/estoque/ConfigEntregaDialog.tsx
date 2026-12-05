@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { Loader2, Store, Truck, QrCode, Package, Link2, Unplug, AlertTriangle } from 'lucide-react';
+import { Loader2, Store, Truck, QrCode, Package, Link2, Unplug, AlertTriangle, CreditCard } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   useLojaConfig, useSalvarLojaConfig, CONFIG_PADRAO, type LojaConfig,
@@ -91,6 +91,8 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
       origem_cep: f.origem_cep || null,
       correios_dias_extra: diasExtra,
       pix_desconto_pct: pix,
+      cartao_parcelas_max: f.cartao_parcelas_max,
+      cartao_sem_juros_ate: Math.min(f.cartao_sem_juros_ate, f.cartao_parcelas_max),
     }, {
       onSuccess: () => { toast.success('Entrega e pagamento do site salvos'); onClose(); },
       onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui salvar'),
@@ -220,6 +222,30 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
               <Label className="flex items-center gap-2 text-base"><QrCode className="h-4 w-4" /> Desconto no Pix (%)</Label>
               <Input inputMode="decimal" value={f.pix_desconto_pct} onChange={(e) => set('pix_desconto_pct', e.target.value)} placeholder="0" className="w-28" />
               <p className="text-xs text-muted-foreground">Sobre o valor dos produtos (sem a entrega). 0 = sem desconto.</p>
+            </section>
+
+            <section className="space-y-2 rounded-lg border border-border p-3">
+              <Label className="flex items-center gap-2 text-base"><CreditCard className="h-4 w-4" /> Cartão de crédito no site</Label>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span>Parcelar em até</span>
+                <select value={f.cartao_parcelas_max} onChange={(e) => set('cartao_parcelas_max', Number(e.target.value))}
+                  className="h-9 rounded-md border border-input bg-background px-2">
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n === 1 ? 'só à vista' : `${n}x`}</option>)}
+                </select>
+                {f.cartao_parcelas_max > 1 && (
+                  <>
+                    <span>· sem juros até</span>
+                    <select value={Math.min(f.cartao_sem_juros_ate, f.cartao_parcelas_max)} onChange={(e) => set('cartao_sem_juros_ate', Number(e.target.value))}
+                      className="h-9 rounded-md border border-input bg-background px-2">
+                      {Array.from({ length: f.cartao_parcelas_max }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n === 1 ? 'só à vista' : `${n}x`}</option>)}
+                    </select>
+                  </>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Sem juros: a loja paga a taxa do Asaas. Com juros: o cliente paga o acréscimo da tabela em
+                Configurações › Cobrança online (Repassar juros); parcela sem % na tabela não aparece no site.
+              </p>
             </section>
 
             <div className="flex gap-2">

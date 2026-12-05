@@ -423,7 +423,9 @@ async function finalizarBalcao(orderId: string, valor: number, metodo: string, a
   })
   if (cfErr) throw cfErr
 
-  if (totalPaidAfter < effectiveTotal - 0.01) {
+  // Folga de 1 centavo por pagamento: no cartão parcelado cada parcela chega separada e arredondada
+  const folga = 0.01 * Math.max(1, (cfPrev?.length ?? 0) + 1)
+  if (totalPaidAfter < effectiveTotal - folga) {
     return { ok: true, order_id: orderId, amount: valor, method: metodo, status: 'parcial' }
   }
 
