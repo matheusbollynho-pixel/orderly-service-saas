@@ -20,6 +20,7 @@ import { AVISO_LOJISTA_PADRAO, VARIAVEIS_AVISO_LOJISTA, montarAvisoLojista } fro
 import { toast } from 'sonner';
 import { TabelaJurosParcelas } from '@/components/cobranca/TabelaJurosParcelas';
 import { ContasAsaas } from '@/components/cobranca/ContasAsaas';
+import { MelhorEnvioConexao } from '@/components/config/MelhorEnvioConexao';
 
 type MessageKey = 'whatsapp_confirmation_template' | 'whatsapp_satisfaction_template' | 'whatsapp_birthday_template' | 'whatsapp_balcao_followup_template' | 'whatsapp_lojista_aviso_template';
 
@@ -299,7 +300,7 @@ export default function ConfigToolsPage() {
         </h1>
       </div>
 
-      <Tabs defaultValue={['mensagens', 'ia', 'cobranca', 'ferramentas', 'fiscal'].includes(searchParams.get('aba') || '') ? searchParams.get('aba')! : 'loja'}>
+      <Tabs defaultValue={['mensagens', 'ia', 'cobranca', 'ferramentas', 'fiscal', 'loja-online'].includes(searchParams.get('aba') || '') ? searchParams.get('aba')! : 'loja'}>
         {/* Abas que não cabem descem para a linha de baixo (antes rolavam para o lado com a barra escondida
             e "Equipe"/"Assinatura" ficavam fora da tela sem nenhum sinal de que existiam) */}
         <TabsList className="w-full mb-6 h-auto flex-wrap justify-start gap-1">
@@ -318,6 +319,11 @@ export default function ConfigToolsPage() {
           {isOwner && (settings as { fiscal_ativo?: boolean } | null)?.fiscal_ativo && (
             <TabsTrigger value="fiscal" className="flex-1 shrink-0 flex items-center gap-2">
               <ReceiptText size={15} /> Nota fiscal
+            </TabsTrigger>
+          )}
+          {isOwner && (settings as { loja_online_ativa?: boolean } | null)?.loja_online_ativa && (
+            <TabsTrigger value="loja-online" className="flex-1 shrink-0 flex items-center gap-2">
+              <ShoppingCart size={15} /> Loja online
             </TabsTrigger>
           )}
           <TabsTrigger value="ferramentas" className="flex-1 shrink-0 flex items-center gap-2">
@@ -639,6 +645,11 @@ export default function ConfigToolsPage() {
         <TabsContent value="cobranca" className="space-y-4">
           <ContasAsaas />
           <TabelaJurosParcelas />
+        </TabsContent>
+
+        {/* ABA LOJA ONLINE (só o dono): conta do Melhor Envio */}
+        <TabsContent value="loja-online" className="space-y-4">
+          {isOwner ? <MelhorEnvioConexao /> : <p className="text-sm text-muted-foreground">Só o dono da loja mexe aqui.</p>}
         </TabsContent>
 
         {/* ABA NOTA FISCAL (só com o módulo fiscal ligado) */}

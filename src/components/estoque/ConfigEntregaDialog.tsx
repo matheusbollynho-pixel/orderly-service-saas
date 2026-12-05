@@ -1,5 +1,6 @@
 // Entrega e pagamento do site: retirada na loja, entrega na cidade (faixa de CEP, taxa, frete grátis
 // acima de um valor), envio para todo o Brasil pelo Melhor Envio e desconto no Pix.
+// Conectar/desconectar a conta do Melhor Envio fica em Configurações › Loja online (só o dono).
 // O site lê isso e o pedido é calculado no banco com estes valores.
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -7,11 +8,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { Loader2, Store, Truck, QrCode, Package, Link2, Unplug, AlertTriangle, CreditCard } from 'lucide-react';
+import { Loader2, Store, Truck, QrCode, Package, AlertTriangle, CreditCard } from 'lucide-react';
 import { toast } from 'sonner';
+import { useStore } from '@/contexts/StoreContext';
 import {
   useLojaConfig, useSalvarLojaConfig, CONFIG_PADRAO, type LojaConfig,
-  useMelhorEnvioStatus, useConectarMelhorEnvio, useDesconectarMelhorEnvio, useProdutosSiteSemMedidas,
+  useMelhorEnvioStatus, useProdutosSiteSemMedidas,
 } from '@/hooks/useLojaOnline';
 
 type Form = Omit<LojaConfig, 'store_id' | 'local_taxa' | 'local_gratis_acima' | 'pix_desconto_pct' | 'origem_cep' | 'correios_dias_extra'> & {
@@ -30,8 +32,7 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
   const { data, isLoading } = useLojaConfig();
   const salvar = useSalvarLojaConfig();
   const me = useMelhorEnvioStatus(open);
-  const conectar = useConectarMelhorEnvio();
-  const desconectar = useDesconectarMelhorEnvio();
+  const { isOwner } = useStore();
   const conectado = !!me.data?.conectado;
   const semMedidas = useProdutosSiteSemMedidas(open && conectado);
   const [f, setF] = useState<Form | null>(null);
@@ -167,42 +168,16 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
               {me.isLoading ? (
                 <div className="flex justify-center py-2"><Loader2 className="h-4 w-4 animate-spin" /></div>
               ) : !conectado ? (
-                <>
-                  <p className="text-xs text-muted-foreground">
-                    Envio para todo o Brasil pelo Melhor Envio: o cliente vê o preço e o prazo de cada transportadora no site.
-                    Conecte a conta Melhor Envio da loja (as etiquetas são pagas pela carteira de lá).
-                  </p>
-                  <Button variant="outline" className="w-full" disabled={conectar.isPending}
-                    onClick={() => conectar.mutate(undefined, { onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui abrir o Melhor Envio') })}>
-                    {conectar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />} Conectar Melhor Envio
-                  </Button>
-                </>
+                <p className="text-xs text-muted-foreground">
+                  Envio para todo o Brasil pelo Melhor Envio: o cliente vê o preço e o prazo de cada transportadora no site.
+                  {isOwner ? ' Conecte a conta da loja em ' : ' O dono da loja conecta a conta em '}<b>Configurações › Loja online</b>.
+                </p>
               ) : (
                 <>
-                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs">
-                    <span className="min-w-0 truncate">
-                      Conta conectada{me.data?.conta_nome ? `: ${me.data.conta_nome}` : ''}{me.data?.conta_email ? ` (${me.data.conta_email})` : ''}
-                    </span>
-                    <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" disabled={desconectar.isPending}
-                      onClick={() => {
-                        if (!window.confirm('Desconectar o Melhor Envio? O site para de oferecer envio pelos Correios e transportadoras.')) return;
-                        desconectar.mutate(undefined, {
-                          onSuccess: () => { set('correios_ativo', false); toast.success('Melhor Envio desconectado'); },
-                          onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui desconectar'),
-                        });
-                      }}>
-                      <Unplug className="h-3.5 w-3.5" /> Desconectar
-                    </Button>
-                  </div>
-                  {me.data && !me.data.confere_entregas && (
-                    <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
-                      <p>Reconecte o Melhor Envio para o sistema marcar o pedido como <b>entregue sozinho</b> quando a etiqueta for entregue (conta o prazo de 7 dias do cliente). É só autorizar de novo na página deles. <b>Opcional:</b> se não conseguir entrar lá, feche a página — a conexão atual continua funcionando (frete e etiquetas) e você marca "Entregue — concluir" à mão.</p>
-                      <Button variant="outline" size="sm" className="h-7 text-xs" disabled={conectar.isPending}
-                        onClick={() => conectar.mutate(undefined, { onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui abrir o Melhor Envio') })}>
-                        <Link2 className="h-3.5 w-3.5" /> Reconectar Melhor Envio
-                      </Button>
-                    </div>
-                  )}
+                  <p className="truncate rounded-md bg-muted/50 px-2 py-1.5 text-xs">
+                    Conta Melhor Envio{me.data?.conta_nome ? `: ${me.data.conta_nome}` : ''}{me.data?.conta_email ? ` (${me.data.conta_email})` : ''}
+                    <span className="text-muted-foreground"> · trocar ou desconectar em Configurações › Loja online{isOwner ? '' : ' (só o dono)'}</span>
+                  </p>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <Label>CEP de onde posta</Label>

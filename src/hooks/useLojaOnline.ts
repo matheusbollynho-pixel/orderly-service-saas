@@ -342,8 +342,9 @@ export function useMelhorEnvioStatus(ligado = true) {
 export function useConectarMelhorEnvio() {
   const { storeId } = useStore();
   return useMutation({
-    mutationFn: async () => {
-      const voltar = `${window.location.origin}${window.location.pathname}`;
+    /** caminho: para onde voltar depois de autorizar (ex.: '/config?aba=loja-online'); padrão = tela atual */
+    mutationFn: async (caminho?: string) => {
+      const voltar = `${window.location.origin}${caminho ?? window.location.pathname}`;
       const { data, error } = await supabase.functions.invoke('melhor-envio-oauth', { body: { store_id: storeId, voltar_para: voltar } });
       if (error) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
