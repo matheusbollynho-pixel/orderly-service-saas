@@ -28,7 +28,7 @@ interface Dados {
   devolucoes: number;
 }
 type Dest = Dados['destinatario'];
-const MOTIVOS = ['Arrependimento (7 dias, compra pela internet)', 'Produto com defeito', 'Produto errado / não serviu', 'Troca'];
+const MOTIVOS = ['Arrependimento (7 dias, compra pela internet)', 'Produto com defeito', 'Chegou quebrado ou danificado', 'Produto errado / não serviu', 'Diferente da foto ou da descrição', 'Troca', 'Outro'];
 
 // Campo com rótulo (fora do componente: senão perde o foco a cada letra)
 function C({ l, children, className = '' }: { l: string; children: React.ReactNode; className?: string }) {
@@ -86,6 +86,7 @@ export function NotaDevolucao({ nota, onFechar }: { nota: NotaFiscal | null; onF
   const emitir = async () => {
     if (!dados || !d || !nota) return;
     if (!escolhidos.length) { toast.error('Escolha pelo menos um item e a quantidade que voltou.'); return; }
+    if (motivo === 'Outro' && detalhe.trim().length < 5) { toast.error('Escreva o motivo da devolução.'); return; }
     const passou = escolhidos.find(({ i, q }) => q > i.quantidade - i.ja_devolvido + 0.00005);
     if (passou) { toast.error(`${passou.i.descricao}: só dá para devolver ${passou.i.quantidade - passou.i.ja_devolvido}.`); return; }
     setEnviando(true);
@@ -99,7 +100,7 @@ export function NotaDevolucao({ nota, onFechar }: { nota: NotaFiscal | null; onF
           email: d.email.trim() || null, telefone: dig(d.telefone) || null,
         },
         com_frete: dados.tem_frete && comFrete,
-        motivo: detalhe.trim() ? `${motivo} - ${detalhe.trim()}` : motivo,
+        motivo: motivo === 'Outro' ? detalhe.trim() : detalhe.trim() ? `${motivo} - ${detalhe.trim()}` : motivo,
       });
       setResultado({ notaId: r.nota_id, status: r.status, numero: r.numero, motivo: r.motivo });
       qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
@@ -173,7 +174,7 @@ export function NotaDevolucao({ nota, onFechar }: { nota: NotaFiscal | null; onF
               <select value={motivo} onChange={(e) => setMotivo(e.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm">
                 {MOTIVOS.map((m) => <option key={m} value={m}>{m}</option>)}
               </select>
-              <Input value={detalhe} onChange={(e) => setDetalhe(e.target.value)} placeholder="Detalhe (opcional)" />
+              <Input value={detalhe} onChange={(e) => setDetalhe(e.target.value)} placeholder={motivo === 'Outro' ? 'Escreva o motivo (vai na nota)' : 'Detalhe (opcional, vai na nota)'} />
             </div>
 
             <div className="space-y-2 rounded-lg border p-2.5">
