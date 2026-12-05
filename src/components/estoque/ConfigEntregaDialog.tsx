@@ -194,6 +194,15 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
                       <Unplug className="h-3.5 w-3.5" /> Desconectar
                     </Button>
                   </div>
+                  {me.data && !me.data.confere_entregas && (
+                    <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
+                      <p>Reconecte o Melhor Envio para o sistema marcar o pedido como <b>entregue sozinho</b> quando a etiqueta for entregue (conta o prazo de 7 dias do cliente). É só autorizar de novo na página deles.</p>
+                      <Button variant="outline" size="sm" className="h-7 text-xs" disabled={conectar.isPending}
+                        onClick={() => conectar.mutate(undefined, { onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui abrir o Melhor Envio') })}>
+                        <Link2 className="h-3.5 w-3.5" /> Reconectar Melhor Envio
+                      </Button>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <Label>CEP de onde posta</Label>

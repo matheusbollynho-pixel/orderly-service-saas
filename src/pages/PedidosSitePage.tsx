@@ -12,7 +12,7 @@ import {
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import {
-  usePedidosSite, useMudarStatusPedido, useAbrirPedidoNoBalcao, STATUS_PEDIDO_SITE, PAGAMENTO_SITE,
+  usePedidosSite, useMudarStatusPedido, useAbrirPedidoNoBalcao, useDataEntregaPedido, fimArrependimento, STATUS_PEDIDO_SITE, PAGAMENTO_SITE,
   type PedidoSite, type StatusPedidoSite,
 } from '@/hooks/useLojaOnline';
 import { ConfigEntregaDialog } from '@/components/estoque/ConfigEntregaDialog';
@@ -162,6 +162,8 @@ export default function PedidosSitePage({ onAbrirVenda }: { onAbrirVenda?: (balc
 function DetalhePedido({ pedido: p, onClose, onAbrirVenda }: { pedido: PedidoSite; onClose: () => void; onAbrirVenda?: (id: string) => void }) {
   const mudar = useMudarStatusPedido();
   const abrirNoBalcao = useAbrirPedidoNoBalcao();
+  const dataEntrega = useDataEntregaPedido();
+  const [corrigindoData, setCorrigindoData] = useState(false);
   const nota = p.nota && p.nota.status !== 'cancelada' ? p.nota : null;
   const vendaFinalizada = nota?.status === 'finalizada' || nota?.status === 'fiado';
   const irParaBalcao = () => abrirNoBalcao.mutate(p.id, {
@@ -250,6 +252,36 @@ function DetalhePedido({ pedido: p, onClose, onAbrirVenda }: { pedido: PedidoSit
               </p>
             )}
             {p.rastreio && <p className="mt-1 text-xs">Rastreio: <b>{p.rastreio}</b></p>}
+            {p.status === 'concluido' && p.entregue_em && (() => {
+              const fim = fimArrependimento(p.entregue_em);
+              const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bahia' });
+              const br = (d: string) => d.split('-').reverse().join('/');
+              return (
+                <div className="mt-1 text-xs">
+                  <p>
+                    {p.entrega_tipo === 'retirada' ? 'Retirado' : 'Entregue'} em <b>{new Date(p.entregue_em).toLocaleDateString('pt-BR', { timeZone: 'America/Bahia' })}</b>
+                    {' · '}{hoje <= fim ? <>cliente pode desistir até <b>{br(fim)}</b></> : <span className="text-muted-foreground">prazo de desistência acabou em {br(fim)}</span>}
+                    {!corrigindoData && <button type="button" className="ml-2 underline text-muted-foreground" onClick={() => setCorrigindoData(true)}>corrigir data</button>}
+                  </p>
+                  {corrigindoData && (
+                    <form className="mt-1 flex items-center gap-2" onSubmit={(ev) => {
+                      ev.preventDefault();
+                      const d = String(new FormData(ev.currentTarget).get('data') ?? '');
+                      dataEntrega.mutate({ id: p.id, data: d }, {
+                        onSuccess: () => { toast.success('Data de entrega corrigida'); setCorrigindoData(false); },
+                        onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui corrigir'),
+                      });
+                    }}>
+                      <Input type="date" name="data" required className="h-8 w-40" max={hoje}
+                        defaultValue={new Date(p.entregue_em).toLocaleDateString('en-CA', { timeZone: 'America/Bahia' })} />
+                      <Button size="sm" className="h-8" disabled={dataEntrega.isPending}>Salvar</Button>
+                      <Button size="sm" type="button" variant="ghost" className="h-8" onClick={() => setCorrigindoData(false)}>Voltar</Button>
+                    </form>
+                  )}
+                  <p className="text-muted-foreground">Dia em que o cliente recebeu (veja no rastreio). Conta os 7 dias de arrependimento no site.</p>
+                </div>
+              );
+            })()}
           </section>
 
           {p.observacao && (

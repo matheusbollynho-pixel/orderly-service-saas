@@ -5,8 +5,9 @@ import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 export const ME_URL = 'https://melhorenvio.com.br'
 export const ME_UA = 'SpeedSeekOS (suporte@speedseekos.com.br)'
 export const ME_CALLBACK = 'https://xqndblstrblqleraepzs.supabase.co/functions/v1/melhor-envio-oauth'
-// Só o necessário para cotar. Etiquetas (compra/geração/impressão) pedem nova autorização quando forem feitas.
-export const ME_ESCOPOS = 'users-read shipping-calculate shipping-companies'
+// Cotar + ler as etiquetas e o rastreio (para concluir sozinho o pedido do site quando a etiqueta é entregue).
+// Compra/geração/impressão de etiqueta pedem nova autorização quando forem feitas.
+export const ME_ESCOPOS = 'users-read shipping-calculate shipping-companies orders-read shipping-tracking'
 
 export const ME_CLIENT_ID = Deno.env.get('MELHOR_ENVIO_CLIENT_ID') ?? ''
 const ME_CLIENT_SECRET = Deno.env.get('MELHOR_ENVIO_CLIENT_SECRET') ?? ''

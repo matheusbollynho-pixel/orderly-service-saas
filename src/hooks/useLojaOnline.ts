@@ -162,6 +162,8 @@ export interface PedidoSite {
   pagamento: string; subtotal: number; desconto: number; frete: number; total: number;
   observacao: string | null; rastreio: string | null; motivo_cancelamento: string | null;
   balcao_order_id: string | null;
+  /** Quando o cliente recebeu/retirou (grava ao concluir; conta os 7 dias de arrependimento) */
+  entregue_em?: string | null;
   /** Cobrança online (Pix/cartão pelo Asaas) gerada pelo próprio cliente no site */
   cobranca?: { id: string; forma: 'pix' | 'cartao'; valor: number; link: string | null } | null;
   /** nota do Balcão gerada a partir do pedido (status: aberta | finalizada | fiado | cancelada) */
@@ -217,6 +219,26 @@ export function useMudarStatusPedido() {
       qc.invalidateQueries({ queryKey: ['pedidos-site-novos-qtd', storeId] });
     },
   });
+}
+
+/** Corrige o dia em que o cliente recebeu o pedido (equipe) */
+export function useDataEntregaPedido() {
+  const { storeId } = useStore();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (a: { id: string; data: string }) => {
+      const { error } = await sb.rpc('loja_pedido_data_entrega', { p_pedido_id: a.id, p_data: a.data });
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['pedidos-site', storeId] }),
+  });
+}
+
+/** Último dia para o cliente desistir (7 dias corridos depois do dia em que recebeu), no formato AAAA-MM-DD */
+export function fimArrependimento(entregueEm: string): string {
+  const dia = new Date(new Date(entregueEm).toLocaleString('en-US', { timeZone: 'America/Bahia' }));
+  dia.setDate(dia.getDate() + 7);
+  return `${dia.getFullYear()}-${String(dia.getMonth() + 1).padStart(2, '0')}-${String(dia.getDate()).padStart(2, '0')}`;
 }
 
 // ---------------------------------------------------------------- entrega e pagamento do site
@@ -295,7 +317,11 @@ export function useSalvarLojaConfig() {
 
 // ---------------------------------------------------------------- Melhor Envio (envio para todo o Brasil)
 
-export interface MelhorEnvioStatus { conectado: boolean; conta_nome: string | null; conta_email: string | null; conectado_em: string | null }
+export interface MelhorEnvioStatus {
+  conectado: boolean; conta_nome: string | null; conta_email: string | null; conectado_em: string | null;
+  /** Conexão tem permissão de ler as etiquetas (conclui sozinho o pedido entregue)? Conta antiga: reconectar */
+  confere_entregas?: boolean;
+}
 
 /** A loja conectou a conta Melhor Envio? (o token nunca chega ao navegador) */
 export function useMelhorEnvioStatus(ligado = true) {
@@ -307,7 +333,7 @@ export function useMelhorEnvioStatus(ligado = true) {
       const { data, error } = await sb.rpc('melhor_envio_status', { p_store_id: storeId });
       if (error) throw error;
       const r = Array.isArray(data) ? data[0] : data;
-      return { conectado: !!r?.conectado, conta_nome: r?.conta_nome ?? null, conta_email: r?.conta_email ?? null, conectado_em: r?.conectado_em ?? null };
+      return { conectado: !!r?.conectado, conta_nome: r?.conta_nome ?? null, conta_email: r?.conta_email ?? null, conectado_em: r?.conectado_em ?? null, confere_entregas: r?.confere_entregas === true };
     },
   });
 }

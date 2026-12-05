@@ -109,3 +109,6 @@ verify_jwt = false
 
 [functions.loja-pedidos-expirar]
 verify_jwt = false
+
+[functions.loja-entregas-conferir]
+verify_jwt = false

@@ -75,6 +75,7 @@ async function retorno(url: URL) {
   const { error } = await admin.from('melhor_envio_contas').upsert({
     store_id: est.store_id, access_token: t.access_token, refresh_token: t.refresh_token, expires_at: expiraEm(t),
     conta_nome: nome, conta_email: email, conectado_por: est.user_id, conectado_em: agora, atualizado_em: agora,
+    escopos: ME_ESCOPOS,
   })
   if (error) { console.error('melhor-envio salvar conta', error.message); return ir('erro') }
   return ir('conectado')
