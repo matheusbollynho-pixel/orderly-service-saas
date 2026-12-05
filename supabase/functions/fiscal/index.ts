@@ -12,6 +12,7 @@ import { strToU8, zipSync } from 'https://esm.sh/fflate@0.8.2'
 import { pecasDaOs, qtdDoTexto } from '../_shared/fiscal/os.ts'
 import { liquidoPorUnidade, montarNotaFiado, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
 import { agoraBrasilia, autorizadosXml, montarNfce, montarNfe, spedy, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
+import { lerXmlNota, montarDevolucao, somarDevolvidos, type NotaLida } from '../_shared/fiscal/devolucao.ts'
 
 const URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -783,6 +784,143 @@ Deno.serve(async (req) => {
         return resp({ inutilizacao_id: reg.id, ...r })
       } catch (e) {
         await admin.from('fiscal_inutilizacoes').update({ status: 'rejeitada', retorno: String((e as Error).message).slice(0, 500) }).eq('id', reg.id)
+        return erro((e as Error).message, 502)
+      }
+    }
+
+    // ---------------------------------------------------------------- NF-e de DEVOLUÇÃO de venda (entrada)
+    // { acao:'devolucao_dados', nota_id }  → itens da nota original (do XML autorizado), quanto já voltou e o cliente sugerido
+    // { acao:'emitir_devolucao', nota_id, itens:[{n_item, quantidade}], destinatario:{...}, com_frete?, motivo? }
+    // Prazo de cancelamento já passou (30 min NFC-e / 24 h NF-e): devolução (arrependimento, defeito) é nota de entrada.
+    // Estoque e dinheiro voltam pelo "Devolver item" da venda; esta nota é só a parte fiscal.
+    if (p.acao === 'devolucao_dados' || p.acao === 'emitir_devolucao') {
+      const { data: pode } = await comoUsuario.rpc('pode_acao', { acao: 'estornar' })
+      if (pode !== true) return erro('Sem permissão para devolução (precisa da permissão de estornar). Peça ao gerente.', 403)
+      const { data: orig } = await admin.from('notas_fiscais')
+        .select('id, modelo, origem, status, ambiente, fornecedor_nota_id, numero, serie, chave, balcao_order_id, cpf_cnpj_cliente, destinatario_nome')
+        .eq('id', String(p.nota_id ?? '')).eq('store_id', loja).maybeSingle()
+      if (!orig) return erro('Nota não encontrada.', 404)
+      if (orig.origem === 'devolucao') return erro('Esta já é uma nota de devolução.')
+      if (orig.status !== 'autorizada' || !orig.fornecedor_nota_id) return erro('Só dá para devolver itens de nota autorizada.')
+      if (orig.modelo !== 'nfce' && orig.modelo !== 'nfe') return erro('Nota de serviço não tem devolução de mercadoria.')
+      if (orig.ambiente !== amb) return erro('Essa nota é de outro ambiente (teste/produção).')
+      const xr = await fetch(spedy.urlXml(amb, orig.modelo, orig.fornecedor_nota_id), { signal: AbortSignal.timeout(15000) }).catch(() => null)
+      if (!xr?.ok) return erro('Não consegui baixar o XML da nota original agora. Tente de novo em alguns minutos.', 502)
+      let lida: NotaLida
+      try { lida = lerXmlNota(await xr.text()) } catch (e) { return erro((e as Error).message) }
+      const { data: devs } = await admin.from('notas_fiscais').select('id, status, devolucao_itens')
+        .eq('nota_origem_id', orig.id).eq('store_id', loja).order('created_at', { ascending: false })
+      const vivas = (devs ?? []).filter((d) => !MORTAS.includes(d.status))
+      const jaDevolvido = somarDevolvidos(vivas)
+
+      if (p.acao === 'devolucao_dados') {
+        // Cliente sugerido: o da NF-e; senão o do pedido do site; senão a ficha do cliente da venda
+        type Sug = { documento: string; nome: string; logradouro: string; numero: string; complemento: string; bairro: string; cep: string; cidade: string; uf: string; email: string; telefone: string }
+        const s: Sug = { documento: lida.docConsumidor ?? orig.cpf_cnpj_cliente ?? '', nome: orig.destinatario_nome ?? '', logradouro: '', numero: '', complemento: '', bairro: '', cep: '', cidade: '', uf: '', email: '', telefone: '' }
+        const junta = (x: Partial<Record<keyof Sug, unknown>>) => {
+          for (const k of Object.keys(s) as (keyof Sug)[]) if (!s[k] && x[k]) s[k] = String(x[k]).trim()
+        }
+        if (lida.dest) junta({ ...lida.dest, complemento: lida.dest.complemento ?? '', email: lida.dest.email ?? '' })
+        if (orig.balcao_order_id) {
+          const { data: ped } = await admin.from('loja_pedidos')
+            .select('cliente_nome, cliente_cpf, cliente_email, cliente_telefone, entrega_endereco, loja_cliente_id, client_id')
+            .eq('balcao_order_id', orig.balcao_order_id).eq('store_id', loja).limit(1).maybeSingle()
+          const { data: venda } = await admin.from('balcao_orders').select('client_id, client_name, client_cpf, client_phone')
+            .eq('id', orig.balcao_order_id).eq('store_id', loja).maybeSingle()
+          if (ped) {
+            const e = (ped.entrega_endereco ?? {}) as Record<string, unknown>
+            junta({ documento: ped.cliente_cpf, nome: ped.cliente_nome, email: ped.cliente_email, telefone: ped.cliente_telefone,
+              logradouro: e.logradouro, numero: e.numero, complemento: e.complemento, bairro: e.bairro, cep: e.cep, cidade: e.cidade, uf: e.uf })
+            if (!s.logradouro && ped.loja_cliente_id) {
+              const { data: end } = await admin.from('loja_enderecos').select('cep, logradouro, numero, complemento, bairro, cidade, uf')
+                .eq('loja_cliente_id', ped.loja_cliente_id).order('principal', { ascending: false }).limit(1).maybeSingle()
+              if (end) junta(end)
+            }
+          }
+          const clienteId = ped?.client_id ?? venda?.client_id
+          if (clienteId) {
+            const { data: c } = await admin.from('clients').select('name, cpf, phone, email, logradouro, numero, complemento, bairro, cep, cidade, state')
+              .eq('id', clienteId).eq('store_id', loja).maybeSingle()
+            if (c) junta({ documento: c.cpf, nome: c.name, telefone: c.phone, email: c.email, logradouro: c.logradouro, numero: c.numero,
+              complemento: c.complemento, bairro: c.bairro, cep: c.cep, cidade: c.cidade, uf: c.state })
+          }
+          if (venda) junta({ documento: venda.client_cpf, nome: venda.client_name, telefone: venda.client_phone })
+        }
+        s.documento = s.documento.replace(/\D/g, '')
+        s.cep = s.cep.replace(/\D/g, '')
+        s.uf = s.uf.toUpperCase().slice(0, 2)
+        const emitida = lida.emitidaEm ? new Date(lida.emitidaEm) : null
+        return resp({
+          nota: { modelo: orig.modelo, numero: lida.numero, serie: lida.serie, chave: lida.chave, emitida_em: lida.emitidaEm, interestadual: lida.interestadual, uf_loja: lida.ufEmitente },
+          dias: emitida && !Number.isNaN(emitida.getTime()) ? Math.floor((Date.now() - emitida.getTime()) / 86_400_000) : null,
+          regime_ok: lida.crt === 1 || lida.crt === 4,
+          itens: lida.itens.map((i) => ({
+            n_item: i.nItem, codigo: i.codigo, descricao: i.descricao, unidade: i.unidade, quantidade: i.quantidade,
+            ja_devolvido: jaDevolvido[i.nItem] ?? 0,
+            // Valor por unidade já com o desconto da venda (é o que a nota de devolução vai dar por unidade)
+            valor_unitario: i.quantidade > 0 ? r2((i.valorProdutos - i.desconto + i.outros) / i.quantidade) : 0,
+            frete_unitario: i.quantidade > 0 ? r2(i.frete / i.quantidade) : 0,
+          })),
+          tem_frete: lida.itens.some((i) => i.frete > 0),
+          destinatario: s,
+          devolucoes: vivas.length,
+        })
+      }
+
+      // ---- emitir
+      const q = p as unknown as { itens?: { n_item: number; quantidade: number }[]; destinatario?: Record<string, string | null>; com_frete?: boolean; motivo?: string }
+      const lista = (Array.isArray(q.itens) ? q.itens : []).map((i) => ({ nItem: Number(i.n_item), quantidade: Number(i.quantidade) }))
+        .filter((i) => i.nItem > 0 && i.quantidade > 0)
+      if (!lista.length) return erro('Escolha pelo menos um item e a quantidade que voltou.')
+      const dd = q.destinatario ?? {}
+      const cep = String(dd.cep ?? '').replace(/\D/g, '')
+      const cidade = await cidadeDoCep(cep, String(dd.uf ?? ''), String(dd.cidade ?? ''))
+      if (!cidade) return erro(`Não achei a cidade pelo CEP ${cep || '(vazio)'}. Confira o CEP, a cidade e a UF.`)
+      const destinatario = {
+        documento: String(dd.documento ?? '').replace(/\D/g, ''), nome: String(dd.nome ?? '').trim(),
+        logradouro: String(dd.logradouro ?? '').trim(), numero: String(dd.numero ?? '').trim() || 'S/N', complemento: dd.complemento ? String(dd.complemento).trim() : null,
+        bairro: String(dd.bairro ?? '').trim(), cep, cidade: cidade.nome, uf: cidade.uf, cidadeIbge: cidade.ibge,
+        email: dd.email ? String(dd.email).trim() : null, telefone: dd.telefone ? String(dd.telefone) : null,
+      }
+      const { data: emissor } = await admin.from('fiscal_emissores').select('id, uf')
+        .eq('store_id', loja).eq('papel', 'vendas').eq('ambiente', amb).eq('ativo', true).maybeSingle()
+      if (!emissor) return erro('Nenhum CNPJ de vendas configurado para emitir nota nesta loja.')
+      // Tentativa anterior recusada/com erro: corrige com o MESMO id (NF-e não pula número)
+      const reaproveitar = (devs ?? []).find((d) => d.status === 'rejeitada' || d.status === 'erro')?.id as string | undefined
+      const devolucaoItens = lista.map((i) => ({ n_item: i.nItem, quantidade: i.quantidade }))
+      const comuns = {
+        status: 'processando', motivo: null, cpf_cnpj_cliente: destinatario.documento || null,
+        destinatario_nome: destinatario.nome.slice(0, 120) || null, devolucao_itens: devolucaoItens, updated_at: new Date().toISOString(),
+      }
+      let notaId = reaproveitar
+      if (notaId) {
+        await admin.from('notas_fiscais').update(comuns).eq('id', notaId)
+      } else {
+        const { data: nova, error } = await admin.from('notas_fiscais').insert({
+          ...comuns, store_id: loja, emissor_id: emissor.id, modelo: 'nfe', origem: 'devolucao', ambiente: amb,
+          nota_origem_id: orig.id, created_by: u.user.id,
+        }).select('id').single()
+        if (error) return erro(error.message)
+        notaId = nova.id
+      }
+      let corpo
+      try {
+        corpo = montarDevolucao({
+          idIntegracao: notaId!, emitidaEm: agoraBrasilia(), nota: lida, itens: lista, jaDevolvido, destinatario,
+          comFrete: !!q.com_frete, motivo: q.motivo ? String(q.motivo).slice(0, 300) : null,
+          autorizadosXml: autorizadosXml(cfg.fiscal_contador_doc, emissor.uf || lida.ufEmitente),
+        })
+      } catch (e) {
+        await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message) }).eq('id', notaId)
+        return erro((e as Error).message)
+      }
+      await admin.from('notas_fiscais').update({ valor: corpo.total.invoiceAmount }).eq('id', notaId)
+      try {
+        const r = await spedy.emitirNfe(amb, await chaveDoEmissor(emissor.id), corpo)
+        await salvarRetorno(notaId!, r)
+        return resp({ nota_id: notaId, ...r })
+      } catch (e) {
+        await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message).slice(0, 500) }).eq('id', notaId)
         return erro((e as Error).message, 502)
       }
     }

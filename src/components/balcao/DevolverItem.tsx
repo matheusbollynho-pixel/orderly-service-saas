@@ -101,7 +101,7 @@ export function DevolverItemDialog({ item, restante, descontoPct, noFiado, onClo
             <p className="text-sm">
               Valor da devolução: <strong>{brl(valor)}</strong>{descontoPct > 0 && <span className="text-xs text-muted-foreground"> (com o desconto de {descontoPct}% da nota)</span>}
               <span className="block text-xs text-muted-foreground">
-                {forma === 'abater_fiado' ? 'Diminui o que o cliente deve no fiado.' : 'Sai do caixa de hoje.'} O produto volta para o estoque. A nota fiscal não muda.
+                {forma === 'abater_fiado' ? 'Diminui o que o cliente deve no fiado.' : 'Sai do caixa de hoje.'} O produto volta para o estoque. Se a venda tem nota fiscal, emita também a nota de devolução em Notas fiscais (botão Devolução).
               </span>
             </p>
           )}

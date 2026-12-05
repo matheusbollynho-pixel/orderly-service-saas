@@ -8,7 +8,10 @@ export type ModeloNota = 'nfce' | 'nfe' | 'nfse';
 export interface NotaFiscal {
   id: string;
   modelo: ModeloNota;
-  origem: 'balcao' | 'os' | 'site' | 'manual' | 'fiado';
+  origem: 'balcao' | 'os' | 'site' | 'manual' | 'fiado' | 'devolucao';
+  /** Nota de devolução: a nota da venda que ela devolve */
+  nota_origem_id?: string | null;
+  devolucao_itens?: { n_item: number; quantidade: number }[] | null;
   balcao_order_id: string | null;
   order_id: string | null;
   ambiente: 'sandbox' | 'producao';

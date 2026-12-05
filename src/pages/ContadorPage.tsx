@@ -108,8 +108,10 @@ function NotasDaLoja({ loja }: { loja: Loja }) {
   const resumo = useMemo(() => {
     const aut = notas.filter((n) => n.status === 'autorizada');
     const soma = (lista: NotaFiscal[]) => lista.reduce((t, n) => t + (Number(n.valor) || 0), 0);
+    // Nota de devolução (entrada) não é venda: fica fora dos totais de NF-e e aparece à parte
     return {
-      nfce: aut.filter((n) => n.modelo === 'nfce'), nfe: aut.filter((n) => n.modelo === 'nfe'),
+      nfce: aut.filter((n) => n.modelo === 'nfce'), nfe: aut.filter((n) => n.modelo === 'nfe' && n.origem !== 'devolucao'),
+      devolucoes: aut.filter((n) => n.origem === 'devolucao'),
       canceladas: notas.filter((n) => n.status === 'cancelada').length, soma,
     };
   }, [notas]);
@@ -158,6 +160,11 @@ function NotasDaLoja({ loja }: { loja: Loja }) {
         <Cartao titulo="NF-e autorizadas" valor={`${resumo.nfe.length}`} sub={brl(resumo.soma(resumo.nfe))} />
         <Cartao titulo="Canceladas" valor={`${resumo.canceladas}`} />
       </div>
+      {resumo.devolucoes.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          + {resumo.devolucoes.length} NF-e de devolução de venda (entrada) · {brl(resumo.soma(resumo.devolucoes))}
+        </p>
+      )}
 
       {isLoading ? (
         <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
@@ -172,7 +179,7 @@ function NotasDaLoja({ loja }: { loja: Loja }) {
               <div key={n.id} className="flex items-center gap-2 rounded-lg border border-white/10 px-3 py-2">
                 <div className="flex-1 min-w-0">
                   <p className="text-sm text-foreground">
-                    {SIGLA_MODELO[n.modelo]} nº {n.numero ?? '—'}{n.serie ? ` · série ${n.serie}` : ''} · <span className="font-semibold">{brl(n.valor)}</span>
+                    {SIGLA_MODELO[n.modelo]}{n.origem === 'devolucao' ? ' de devolução' : ''} nº {n.numero ?? '—'}{n.serie ? ` · série ${n.serie}` : ''} · <span className="font-semibold">{brl(n.valor)}</span>
                   </p>
                   <p className="text-[11px] text-muted-foreground">
                     {dataHora(n.autorizada_em ?? n.created_at)} · <span className={st?.cor}>{st?.nome ?? n.status}</span>

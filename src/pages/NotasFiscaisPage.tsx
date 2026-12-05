@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { FileArchive, FilePen, FileText, FileCode, Loader2, MessageCircle, Plus, RefreshCw, XCircle } from 'lucide-react';
+import { FileArchive, FilePen, FileText, FileCode, Loader2, MessageCircle, Plus, RefreshCw, Undo2, XCircle } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { buscarTodas } from '@/lib/buscarTodas';
 import { useStore } from '@/contexts/StoreContext';
@@ -20,6 +20,7 @@ import { NumerosParaInutilizar } from '@/components/fiscal/Inutilizacao';
 import { AvisoCertificado } from '@/components/fiscal/AvisoCertificado';
 import { NovaNfe } from '@/components/fiscal/NovaNfe';
 import { VendasSemNota } from '@/components/fiscal/VendasSemNota';
+import { NotaDevolucao } from '@/components/fiscal/NotaDevolucao';
 import { semAcento } from '@/lib/navegacao';
 import {
   NOME_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, urlXml, type NotaFiscal, type StatusNota, abrirPdf } from '@/lib/fiscal';
@@ -72,6 +73,7 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
   const [busca, setBusca] = useState('');
   const [ocupada, setOcupada] = useState<string | null>(null);
   const [nfeAberta, setNfeAberta] = useState(false);
+  const [devolvendo, setDevolvendo] = useState<NotaFiscal | null>(null);
   const [baixandoXml, setBaixandoXml] = useState(false);
   // XMLs do período (para o contador): o servidor monta um .zip com os XMLs + planilha resumo
   const baixarXmls = async () => {
@@ -103,7 +105,8 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
   }, [notas, filtro, busca]);
 
   const autorizadas = notas.filter((n) => n.status === 'autorizada');
-  const totalAut = autorizadas.reduce((s, n) => s + (Number(n.valor) || 0), 0);
+  // Nota de devolução é entrada: não soma como venda
+  const totalAut = autorizadas.filter((n) => n.origem !== 'devolucao').reduce((s, n) => s + (Number(n.valor) || 0), 0);
   const problemas = notas.filter((n) => FILTROS[2].vale(n.status));
 
   const acao = async (n: NotaFiscal, corpo: Record<string, unknown>, ok: string) => {
@@ -124,7 +127,7 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
   const cancelar = async (n: NotaFiscal) => {
     const motivo = await pedirTexto({
       titulo: `Cancelar a nota nº ${n.numero ?? ''}?`,
-      descricao: n.modelo === 'nfe' ? 'A SEFAZ aceita cancelar NF-e até 24 horas depois de autorizada. Escreva o motivo (mínimo 15 letras).' : 'A SEFAZ só aceita cancelar NFC-e até 30 minutos depois de autorizada. Escreva o motivo (mínimo 15 letras).',
+      descricao: n.modelo === 'nfe' ? 'A SEFAZ aceita cancelar NF-e até 24 horas depois de autorizada. Passou disso e o cliente devolveu? Use o botão Devolução. Escreva o motivo (mínimo 15 letras).' : 'A SEFAZ só aceita cancelar NFC-e até 30 minutos depois de autorizada. Passou disso e o cliente devolveu? Use o botão Devolução. Escreva o motivo (mínimo 15 letras).',
       rotulo: 'Motivo do cancelamento', obrigatorio: true, multilinha: true, verbo: 'Cancelar nota',
     });
     if (!motivo) return;
@@ -204,10 +207,10 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium">
-                          {NOME_MODELO[n.modelo]}{n.numero ? ` nº ${n.numero}` : ''}{n.serie ? <span className="text-xs text-muted-foreground"> · série {n.serie}</span> : null}
+                          {n.origem === 'devolucao' ? 'NF-e de devolução' : NOME_MODELO[n.modelo]}{n.numero ? ` nº ${n.numero}` : ''}{n.serie ? <span className="text-xs text-muted-foreground"> · série {n.serie}</span> : null}
                         </p>
                         <p className="text-[11px] text-muted-foreground">
-                          {dataHora(n.created_at)}{n.destinatario_nome ? ` · ${n.destinatario_nome}` : ''}{n.cpf_cnpj_cliente ? ` · ${fmtCpf(n.cpf_cnpj_cliente)}` : ' · sem CPF'}{n.origem === 'site' ? ' · venda online' : n.origem === 'manual' ? ' · avulsa' : n.origem === 'fiado' ? ' · pagamento de fiado' : ''}
+                          {dataHora(n.created_at)}{n.destinatario_nome ? ` · ${n.destinatario_nome}` : ''}{n.cpf_cnpj_cliente ? ` · ${fmtCpf(n.cpf_cnpj_cliente)}` : ' · sem CPF'}{n.origem === 'site' ? ' · venda online' : n.origem === 'manual' ? ' · avulsa' : n.origem === 'fiado' ? ' · pagamento de fiado' : n.origem === 'devolucao' ? ' · entrada (cliente devolveu)' : ''}
                         </p>
                       </div>
                       <div className="text-right">
@@ -242,6 +245,12 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
                           <FilePen className="h-3.5 w-3.5" /> Carta de correção{n.cce_quantidade ? ` (${n.cce_quantidade})` : ''}
                         </Button>
                       )}
+                      {n.status === 'autorizada' && n.origem !== 'devolucao' && (n.modelo === 'nfce' || n.modelo === 'nfe') && (
+                        <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={vivo} onClick={() => setDevolvendo(n)}
+                          title="Cliente devolveu depois do prazo de cancelar: emite a NF-e de entrada de devolução">
+                          <Undo2 className="h-3.5 w-3.5" /> Devolução
+                        </Button>
+                      )}
                       {n.status === 'autorizada' && (
                         <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs text-red-500 hover:text-red-500" disabled={vivo} onClick={() => cancelar(n)}>
                           <XCircle className="h-3.5 w-3.5" /> Cancelar
@@ -256,6 +265,7 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
         </>
       )}
       <NovaNfe aberto={nfeAberta} onFechar={() => setNfeAberta(false)} />
+      <NotaDevolucao nota={devolvendo} onFechar={() => setDevolvendo(null)} />
     </div>
   );
 }
