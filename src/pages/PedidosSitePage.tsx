@@ -1,7 +1,6 @@
 // Pedidos feitos pelo site da loja (loja online). O pedido reserva os produtos no site;
 // a baixa de estoque e o caixa continuam pelo Balcão, como qualquer venda.
-import { useEffect, useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -15,7 +14,8 @@ import {
   usePedidosSite, useMudarStatusPedido, useAbrirPedidoNoBalcao, useDataEntregaPedido, fimArrependimento, STATUS_PEDIDO_SITE, PAGAMENTO_SITE,
   type PedidoSite, type StatusPedidoSite,
 } from '@/hooks/useLojaOnline';
-import { ConfigEntregaDialog } from '@/components/estoque/ConfigEntregaDialog';
+import { useStore } from '@/contexts/StoreContext';
+import { useNavigate } from 'react-router-dom';
 import { FaturarPedidoSite } from '@/components/fiscal/FaturarPedidoSite';
 
 const brl = (v: number) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -68,23 +68,9 @@ export default function PedidosSitePage({ onAbrirVenda }: { onAbrirVenda?: (balc
   const { data: pedidos = [], isLoading, error } = usePedidosSite();
   const [filtro, setFiltro] = useState<Filtro>('abertos');
   const [abertoId, setAbertoId] = useState<string | null>(null);
-  const [config, setConfig] = useState(false);
-  const qc = useQueryClient();
-
-  // Voltou da tela "Autorizar" do Melhor Envio: avisa, limpa o endereço e reabre a configuração
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    const r = url.searchParams.get('melhor_envio');
-    if (!r) return;
-    url.searchParams.delete('melhor_envio');
-    window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-    if (r === 'conectado') toast.success('Melhor Envio conectado! Confira o CEP de onde a loja posta e ligue o envio.');
-    else if (r === 'cancelado') toast.info('Conexão com o Melhor Envio cancelada.');
-    else if (r === 'expirou') toast.error('A autorização demorou demais. Clique em "Conectar Melhor Envio" de novo.');
-    else toast.error('Não consegui conectar o Melhor Envio. Tente de novo.');
-    qc.invalidateQueries({ queryKey: ['melhor-envio-status'] });
-    setConfig(true);
-  }, [qc]);
+  // Entrega e pagamento do site é regra da loja: fica em Configurações › Loja online, só o dono vê o atalho
+  const { isOwner } = useStore();
+  const navigate = useNavigate();
 
   const contagem = useMemo(() => {
     const c: Record<string, number> = {};
@@ -101,9 +87,11 @@ export default function PedidosSitePage({ onAbrirVenda }: { onAbrirVenda?: (balc
           <h2 className="flex items-center gap-2 text-xl font-bold"><Globe className="h-5 w-5 text-primary" /> Pedidos do site</h2>
           <p className="text-sm text-muted-foreground">Compras feitas pelos clientes na sua loja online.</p>
         </div>
-        <Button variant="outline" className="h-10 shrink-0" onClick={() => setConfig(true)}>
-          <Settings2 className="h-4 w-4" /> <span className="hidden sm:inline">Entrega e pagamento</span>
-        </Button>
+        {isOwner && (
+          <Button variant="outline" className="h-10 shrink-0" onClick={() => navigate('/config?aba=loja-online')}>
+            <Settings2 className="h-4 w-4" /> <span className="hidden sm:inline">Entrega e pagamento</span>
+          </Button>
+        )}
       </div>
 
       <div className="flex gap-2 overflow-x-auto pb-1">
@@ -154,7 +142,6 @@ export default function PedidosSitePage({ onAbrirVenda }: { onAbrirVenda?: (balc
       )}
 
       {aberto && <DetalhePedido pedido={aberto} onClose={() => setAbertoId(null)} onAbrirVenda={onAbrirVenda} />}
-      <ConfigEntregaDialog open={config} onClose={() => setConfig(false)} />
     </div>
   );
 }

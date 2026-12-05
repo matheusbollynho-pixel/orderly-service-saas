@@ -1,16 +1,15 @@
 // Entrega e pagamento do site: retirada na loja, entrega na cidade (faixa de CEP, taxa, frete grátis
 // acima de um valor), envio para todo o Brasil pelo Melhor Envio e desconto no Pix.
-// Conectar/desconectar a conta do Melhor Envio fica em Configurações › Loja online (só o dono).
+// Fica em Configurações › Loja online, só para o dono (regra da loja; funcionário só atende os pedidos).
+// Conectar/desconectar a conta do Melhor Envio fica logo acima, em MelhorEnvioConexao.
 // O site lê isso e o pedido é calculado no banco com estes valores.
 import { useEffect, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Loader2, Store, Truck, QrCode, Package, AlertTriangle, CreditCard } from 'lucide-react';
 import { toast } from 'sonner';
-import { useStore } from '@/contexts/StoreContext';
 import {
   useLojaConfig, useSalvarLojaConfig, CONFIG_PADRAO, type LojaConfig,
   useMelhorEnvioStatus, useProdutosSiteSemMedidas,
@@ -28,11 +27,11 @@ const numero = (v: string) => {
 };
 const paraTexto = (v: number | null) => (v == null ? '' : String(v).replace('.', ','));
 
-export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ConfigEntrega() {
+  const open = true;
   const { data, isLoading } = useLojaConfig();
   const salvar = useSalvarLojaConfig();
   const me = useMelhorEnvioStatus(open);
-  const { isOwner } = useStore();
   const conectado = !!me.data?.conectado;
   const semMedidas = useProdutosSiteSemMedidas(open && conectado);
   const [f, setF] = useState<Form | null>(null);
@@ -95,15 +94,14 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
       cartao_parcelas_max: f.cartao_parcelas_max,
       cartao_sem_juros_ate: Math.min(f.cartao_sem_juros_ate, f.cartao_parcelas_max),
     }, {
-      onSuccess: () => { toast.success('Entrega e pagamento do site salvos'); onClose(); },
+      onSuccess: () => toast.success('Entrega e pagamento do site salvos'),
       onError: (e) => toast.error(e instanceof Error ? e.message : 'Não consegui salvar'),
     });
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
-        <DialogHeader><DialogTitle>Entrega e pagamento do site</DialogTitle></DialogHeader>
+    <section className="space-y-3">
+        <h3 className="text-base font-semibold">Entrega e pagamento do site</h3>
         {isLoading || !f ? (
           <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin" /></div>
         ) : (
@@ -170,13 +168,13 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
               ) : !conectado ? (
                 <p className="text-xs text-muted-foreground">
                   Envio para todo o Brasil pelo Melhor Envio: o cliente vê o preço e o prazo de cada transportadora no site.
-                  {isOwner ? ' Conecte a conta da loja em ' : ' O dono da loja conecta a conta em '}<b>Configurações › Loja online</b>.
+                  {' '}Conecte a conta da loja logo acima, em <b>Melhor Envio</b>.
                 </p>
               ) : (
                 <>
                   <p className="truncate rounded-md bg-muted/50 px-2 py-1.5 text-xs">
                     Conta Melhor Envio{me.data?.conta_nome ? `: ${me.data.conta_nome}` : ''}{me.data?.conta_email ? ` (${me.data.conta_email})` : ''}
-                    <span className="text-muted-foreground"> · trocar ou desconectar em Configurações › Loja online{isOwner ? '' : ' (só o dono)'}</span>
+                    <span className="text-muted-foreground"> · trocar ou desconectar logo acima</span>
                   </p>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -233,14 +231,12 @@ export function ConfigEntregaDialog({ open, onClose }: { open: boolean; onClose:
             </section>
 
             <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={onClose}>Cancelar</Button>
               <Button className="flex-1" disabled={salvar.isPending} onClick={enviar}>
                 {salvar.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Salvar
               </Button>
             </div>
           </div>
         )}
-      </DialogContent>
-    </Dialog>
+    </section>
   );
 }

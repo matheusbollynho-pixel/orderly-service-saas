@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 import { TabelaJurosParcelas } from '@/components/cobranca/TabelaJurosParcelas';
 import { ContasAsaas } from '@/components/cobranca/ContasAsaas';
 import { MelhorEnvioConexao } from '@/components/config/MelhorEnvioConexao';
+import { ConfigEntrega } from '@/components/config/ConfigEntrega';
 
 type MessageKey = 'whatsapp_confirmation_template' | 'whatsapp_satisfaction_template' | 'whatsapp_birthday_template' | 'whatsapp_balcao_followup_template' | 'whatsapp_lojista_aviso_template';
 
@@ -647,9 +648,9 @@ export default function ConfigToolsPage() {
           <TabelaJurosParcelas />
         </TabsContent>
 
-        {/* ABA LOJA ONLINE (só o dono): conta do Melhor Envio */}
+        {/* ABA LOJA ONLINE (só o dono): conta do Melhor Envio + entrega e pagamento do site */}
         <TabsContent value="loja-online" className="space-y-4">
-          {isOwner ? <MelhorEnvioConexao /> : <p className="text-sm text-muted-foreground">Só o dono da loja mexe aqui.</p>}
+          {isOwner ? <><MelhorEnvioConexao /><ConfigEntrega /></> : <p className="text-sm text-muted-foreground">Só o dono da loja mexe aqui.</p>}
         </TabsContent>
 
         {/* ABA NOTA FISCAL (só com o módulo fiscal ligado) */}

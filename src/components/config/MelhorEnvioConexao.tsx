@@ -21,7 +21,7 @@ export function MelhorEnvioConexao() {
     if (!r) return;
     url.searchParams.delete('melhor_envio');
     window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
-    if (r === 'conectado') toast.success('Melhor Envio conectado! Em Pedidos do site › Entrega e pagamento confira o CEP de onde a loja posta e ligue o envio.');
+    if (r === 'conectado') toast.success('Melhor Envio conectado! Logo abaixo, confira o CEP de onde a loja posta e ligue o envio.');
     else if (r === 'cancelado') toast.info('Conexão com o Melhor Envio cancelada.');
     else if (r === 'expirou') toast.error('A autorização demorou demais. Clique em "Conectar Melhor Envio" de novo.');
     else toast.error('Não consegui conectar o Melhor Envio. Tente de novo.');
