@@ -105,6 +105,7 @@ export type SendWhatsAppOptions = {
   to: string;           // ex: "5511999999999"
   message?: string;
   fileUrl?: string;     // URL pública do arquivo (preferível para a Edge Function)
+  fileName?: string;    // nome do arquivo que o cliente vê (ex.: "NFC-e-2.pdf")
   caption?: string;
   store_id?: string;    // ID da loja para usar credenciais próprias
 };
@@ -118,7 +119,7 @@ export type SendWhatsAppOptions = {
  * Retorna o JSON de resposta da função ou lança erro.
  */
 export async function sendWhatsApp(opts: SendWhatsAppOptions) {
-  const { to, message, fileUrl, caption, store_id } = opts;
+  const { to, message, fileUrl, fileName, caption, store_id } = opts;
 
   if (!to) throw new Error('Campo "to" é obrigatório');
   if (!message && !fileUrl) throw new Error('É necessário enviar "message" ou "fileUrl"');
@@ -129,6 +130,7 @@ export async function sendWhatsApp(opts: SendWhatsAppOptions) {
   if (message) payload.message = message;
   if (fileUrl) {
     payload.fileUrl = fileUrl;
+    if (fileName) payload.fileName = fileName;
     if (caption) payload.caption = caption;
   }
   if (resolvedStoreId) payload.store_id = resolvedStoreId;

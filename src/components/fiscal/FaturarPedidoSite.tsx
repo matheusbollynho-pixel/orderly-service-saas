@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { FileText, Loader2, MessageCircle, ReceiptText, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
-import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, abrirPdf } from '@/lib/fiscal';
+import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, abrirPdf, enviarNotaWhatsApp } from '@/lib/fiscal';
 import { useNotaDaVenda } from './NotaFiscalVenda';
 
 export function FaturarPedidoSite({ pedidoId, balcaoOrderId, entregaTipo, clienteEmail, clienteTelefone }: {
@@ -54,14 +54,16 @@ export function FaturarPedidoSite({ pedidoId, balcaoOrderId, entregaTipo, client
   const podeFaturar = !nota || ['rejeitada', 'erro', 'cancelada', 'denegada', 'inutilizada'].includes(nota.status);
   const st = nota ? STATUS_NOTA[nota.status] ?? { nome: nota.status, cor: '' } : null;
   const pdf = nota?.status === 'autorizada' ? urlPdf(nota) : null;
-  // Manda o link da nota pelo WhatsApp do cliente do pedido
-  const whatsapp = () => {
+  // Manda a nota no WhatsApp do cliente: PDF como arquivo se a loja tem WhatsApp conectado; senão, o link
+  const whatsapp = async () => {
     if (!pdf || !nota) return;
-    const fone = String(clienteTelefone ?? '').replace(/\D/g, '');
     const nome = (settings as { company_name?: string } | null)?.company_name ?? '';
-    const texto = `${nome}\nSua nota fiscal${nota.numero ? ` nº ${nota.numero}` : ''} do pedido do site:\n${pdf}`;
-    const destino = fone ? (fone.length <= 11 ? `55${fone}` : fone) : '';
-    window.open(`https://wa.me/${destino}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+    const como = await enviarNotaWhatsApp({
+      pdf, telefone: clienteTelefone,
+      texto: `${nome}\nSua nota fiscal${nota.numero ? ` nº ${nota.numero}` : ''} do pedido do site.`,
+      nomeArquivo: `${nota.modelo === 'nfe' ? 'NF-e' : 'NFC-e'}-${nota.numero ?? 'nota'}.pdf`,
+    });
+    if (como === 'arquivo') toast.success('Nota enviada no WhatsApp do cliente.');
   };
 
   return (

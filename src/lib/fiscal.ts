@@ -70,6 +70,24 @@ export async function abrirPdf(url: string) {
     if (aba) aba.location.href = url; else window.open(url, '_blank', 'noopener');
   }
 }
+/**
+ * Manda a nota para o cliente no WhatsApp. Se a loja tem o WhatsApp conectado ao sistema, vai o PDF como
+ * ARQUIVO pelo número da loja. Senão (ou se falhar), abre o WhatsApp com o link da nota para o funcionário enviar.
+ */
+export async function enviarNotaWhatsApp(a: { pdf: string; telefone?: string | null; texto: string; nomeArquivo: string }): Promise<'arquivo' | 'link'> {
+  const fone = String(a.telefone ?? '').replace(/\D/g, '');
+  const destino = fone ? (fone.length <= 11 ? `55${fone}` : fone) : '';
+  if (destino.length >= 12) {
+    try {
+      const { sendWhatsApp } = await import('@/services/whatsappService');
+      const r = await sendWhatsApp({ to: destino, fileUrl: a.pdf, fileName: a.nomeArquivo, caption: a.texto });
+      if (r?.success !== false) return 'arquivo';
+    } catch { /* cai no link */ }
+  }
+  window.open(`https://wa.me/${destino}?text=${encodeURIComponent(`${a.texto}
+${a.pdf}`)}`, '_blank', 'noopener');
+  return 'link';
+}
 export const urlXml = (n: NotaFiscal) => (n.fornecedor_nota_id ? `${base(n.ambiente)}/${caminho[n.modelo]}/${n.fornecedor_nota_id}/xml` : null);
 
 /** Chama a função do servidor e devolve o erro já em português. */

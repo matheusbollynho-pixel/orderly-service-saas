@@ -9,7 +9,7 @@ import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fmtCpf } from '@/lib/precoCliente';
-import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, type NotaFiscal, abrirPdf } from '@/lib/fiscal';
+import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, type NotaFiscal, abrirPdf, enviarNotaWhatsApp } from '@/lib/fiscal';
 import { NovaNfe } from './NovaNfe';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -103,13 +103,16 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
     try { await chamarFiscal({ acao: 'atualizar', nota_id: nota.id }); } catch (e) { toast.error((e as Error).message); }
     finally { setEnviando(false); recarregar(); }
   };
-  const whatsapp = () => {
+  // Manda a nota no WhatsApp do cliente: PDF como arquivo se a loja tem WhatsApp conectado; senão, o link
+  const whatsapp = async () => {
     const link = nota ? urlPdf(nota) : null;
     if (!link || !nota) return;
-    const fone = String(clientPhone ?? '').replace(/\D/g, '');
-    const texto = `${settings?.company_name ?? ''}\nSua nota fiscal nº ${nota.numero ?? ''} (${brl(nota.valor)}):\n${link}`;
-    const destino = fone ? (fone.length <= 11 ? `55${fone}` : fone) : '';
-    window.open(`https://wa.me/${destino}?text=${encodeURIComponent(texto)}`, '_blank', 'noopener');
+    const como = await enviarNotaWhatsApp({
+      pdf: link, telefone: clientPhone,
+      texto: `${settings?.company_name ?? ''}\nSua nota fiscal nº ${nota.numero ?? ''} (${brl(nota.valor)}).`,
+      nomeArquivo: `${nota.modelo === 'nfe' ? 'NF-e' : 'NFC-e'}-${nota.numero ?? 'nota'}.pdf`,
+    });
+    if (como === 'arquivo') toast.success('Nota enviada no WhatsApp do cliente.');
   };
 
   const podeEmitir = !nota || ['rejeitada', 'erro', 'cancelada', 'denegada', 'inutilizada'].includes(nota.status);
