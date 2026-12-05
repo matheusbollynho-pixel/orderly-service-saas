@@ -446,8 +446,26 @@ async function finalizarBalcao(orderId: string, valor: number, metodo: string, a
       .limit(1)
   }
 
+  // Forma de pagamento da venda = o que foi lançado à mão + cada parte paga pelo Asaas.
+  // Sem isso a venda ficava com o padrão "dinheiro" (relatórios e a NFC-e saíam como dinheiro num Pix).
+  const { data: pagosAsaas } = await supabase
+    .from('cash_flow')
+    .select('amount, payment_method')
+    .eq('balcao_order_id', orderId)
+    .eq('type', 'entrada')
+    .ilike('notes', 'Pago via Asaas%')
+  const doBalcao = (m: string) => (m === 'cartao' ? 'cartao_credito' : m)
+  const formas = [
+    ...manualPayments,
+    ...(pagosAsaas || []).map((r: { amount: number; payment_method: string }) => ({ method: doBalcao(r.payment_method), amount: Number(r.amount) })),
+  ]
+  const principal = [...formas].sort((a, b) => b.amount - a.amount)[0]?.method ?? doBalcao(metodo)
+
   await supabase.from('balcao_orders')
-    .update({ status: 'finalizada', finalized_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .update({
+      status: 'finalizada', finalized_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+      payment_method: principal, payment_methods: formas,
+    })
     .eq('id', orderId)
 
   return { ok: true, order_id: orderId, amount: valor, method: metodo, status: 'finalizada' }
