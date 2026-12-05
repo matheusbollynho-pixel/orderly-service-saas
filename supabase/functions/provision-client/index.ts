@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
     // 3. Cria store_members
     const { error: memberErr } = await sb
       .from('store_members')
-      .insert({ store_id: store.id, user_id: userId, role: 'owner', active: true })
+      .insert({ store_id: store.id, user_id: userId, email: owner_email, role: 'owner', active: true })
 
     if (memberErr) {
       console.error('provision: erro store_members', memberErr.message)
