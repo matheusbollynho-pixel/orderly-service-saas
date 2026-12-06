@@ -112,7 +112,8 @@ Deno.serve(async (req) => {
     if (!loja) return json({ error: 'Usuário sem loja' }, 403)
     const { data: membro } = await admin.from('store_members').select('role')
       .eq('user_id', u.user.id).eq('store_id', loja).eq('active', true).maybeSingle()
-    if (!['owner', 'admin'].includes(membro?.role ?? '')) return json({ error: 'Só o dono da loja mexe nas contas do Asaas.' }, 403)
+    // Só o dono (role 'owner'). Todo colaborador convidado entra como 'admin', então 'admin' NÃO pode entrar aqui.
+    if (membro?.role !== 'owner') return json({ error: 'Só o dono da loja mexe nas contas do Asaas.' }, 403)
 
     const p = await req.json().catch(() => ({}))
     if (p.acao === 'status') return json(await status(loja))
