@@ -295,10 +295,16 @@ export default function SuperAdminPage() {
 
     const { data: stores } = await sb
       .from('store_settings')
-      .select('id, company_name, store_phone, plan, active, created_at, whatsapp_instance_url, whatsapp_instance_token, whatsapp_provider, custom_features, ai_monthly_budget_brl, ai_budget_avulso_desde')
+      .select('id, company_name, store_phone, plan, active, created_at, whatsapp_instance_url, whatsapp_provider, custom_features, ai_monthly_budget_brl, ai_budget_avulso_desde')
       .order('created_at', { ascending: false });
 
     if (!stores) { setLoading(false); return; }
+
+    // Token do WhatsApp não é lido direto da tabela (fica escondido do navegador): função só para super admin
+    const { data: tokensWpp, error: wppErr } = await sb.rpc('admin_lojas_whatsapp');
+    if (wppErr) toast.error('Não consegui ler os tokens do WhatsApp: ' + wppErr.message);
+    const tokenPorLoja: Record<string, string | null> = {};
+    (tokensWpp || []).forEach((r: any) => { tokenPorLoja[r.store_id] = r.whatsapp_instance_token; });
 
     const { data: subs } = await sb
       .from('saas_subscriptions')
@@ -347,7 +353,7 @@ export default function SuperAdminPage() {
       active: s.active,
       created_at: s.created_at,
       whatsapp_instance_url: s.whatsapp_instance_url,
-      whatsapp_instance_token: s.whatsapp_instance_token,
+      whatsapp_instance_token: tokenPorLoja[s.id] ?? null,
       whatsapp_provider: s.whatsapp_provider,
       custom_features: s.custom_features ?? null,
       subscription: subsByStore[s.id] ?? null,

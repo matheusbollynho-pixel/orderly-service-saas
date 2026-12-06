@@ -6,6 +6,7 @@ import { useTeamMembers } from '@/hooks/useTeamMembers';
 import { useInventory } from '@/hooks/useInventory';
 import { sendWhatsAppText } from '@/lib/whatsappService';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { useAsaasContas } from '@/hooks/useAsaasContas';
 import { acrescimoParcela, valorComJuros } from '../../supabase/functions/_shared/jurosParcelamento';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -166,9 +167,7 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
   const [cartaoJuros, setCartaoJuros] = useState(false);
 
   // Loja com duas contas Asaas (serviço x peças): fiado com os dois sai em 2 cobranças
-  const chavesAsaas = storeSettings as { asaas_api_key?: string | null; asaas_api_key_servicos?: string | null } | null;
-  const duasContasAsaas = !!chavesAsaas?.asaas_api_key_servicos?.trim() && !!chavesAsaas?.asaas_api_key?.trim()
-    && chavesAsaas.asaas_api_key_servicos.trim() !== chavesAsaas.asaas_api_key.trim();
+  const duasContasAsaas = !!useAsaasContas().data?.duas_contas;
 
   const handleAsaasCharge = async (fiado: Fiado, billing_type: 'PIX' | 'BOLETO' | 'CREDIT_CARD', cartao?: { parcelas: number; repassarJuros: boolean }) => {
     // Duas contas: pergunta quanto o cliente vai pagar agora (o sistema divide entre serviço e peças)

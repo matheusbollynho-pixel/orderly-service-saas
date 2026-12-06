@@ -3,6 +3,7 @@
 // Salvar passa pelo servidor (asaas-conectar): confere a chave no Asaas, mostra de quem é a conta e liga o
 // aviso de pagamento (webhook) daquela conta. A chave salva nunca volta para a tela.
 import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
@@ -39,6 +40,7 @@ async function chamar<T>(corpo: Record<string, unknown>): Promise<T> {
 function CartaoConta({ conta, estado, onMudou }: { conta: Conta; estado: EstadoConta | undefined; onMudou: (e: Estado) => void }) {
   const [chave, setChave] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const qc = useQueryClient();
   const ligada = !!estado?.tem_chave && !!estado?.webhook;
   const semAviso = !!estado?.tem_chave && !estado?.webhook;
 
@@ -47,6 +49,7 @@ function CartaoConta({ conta, estado, onMudou }: { conta: Conta; estado: EstadoC
     try {
       const r = await chamar<Estado & { desconectada?: boolean }>({ acao: 'salvar', conta, chave: valor });
       onMudou(r);
+      qc.invalidateQueries({ queryKey: ['asaas-contas'] });
       setChave('');
       if (r.desconectada) toast.success('Conta desconectada.');
       else toast.success(`Conectada: ${r[conta].nome ?? 'conta Asaas'}${r[conta].doc ? ` (${docFmt(r[conta].doc)})` : ''}. Aviso de pagamento ligado.`);

@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 import { sendWhatsAppText, sendWhatsAppDocument } from '@/lib/whatsappService';
 import { supabase } from '@/integrations/supabase/client';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { useAsaasContas } from '@/hooks/useAsaasContas';
 import { useStore } from '@/contexts/StoreContext';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
@@ -137,9 +138,7 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
   // Link do Asaas no cartão parcelado: repassar ao cliente os juros (acréscimo da tabela da loja)
   const [repassarJuros, setRepassarJuros] = useState(false);
   // Loja com duas contas Asaas (serviço x peças): item avulso pode ser marcado como serviço
-  const chavesAsaas = storeSettings as { asaas_api_key?: string | null; asaas_api_key_servicos?: string | null } | null;
-  const duasContasAsaas = !!chavesAsaas?.asaas_api_key_servicos?.trim() && !!chavesAsaas?.asaas_api_key?.trim()
-    && chavesAsaas.asaas_api_key_servicos.trim() !== chavesAsaas.asaas_api_key.trim();
+  const duasContasAsaas = !!useAsaasContas().data?.duas_contas;
   const tabelaJuros = (storeSettings as { asaas_acrescimo_parcelas?: Record<string, number> } | null)?.asaas_acrescimo_parcelas ?? null;
   const temTabelaJuros = !!tabelaJuros && Object.keys(tabelaJuros).length > 0;
   const [asaasAmount, setAsaasAmount] = useState<string>('');

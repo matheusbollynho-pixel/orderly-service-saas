@@ -3,6 +3,14 @@ import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { useStore } from '@/contexts/StoreContext';
 
+/**
+ * Colunas que o app lê de store_settings. NUNCA usar select('*'): as chaves do Asaas (asaas_api_key,
+ * asaas_api_key_servicos) e o token do WhatsApp não são liberadas para o navegador (migration 20261206007).
+ * Coluna nova em store_settings: acrescentar aqui E dar GRANT SELECT (coluna) TO authenticated na migration.
+ */
+export const COLUNAS_STORE_SETTINGS =
+  'id, company_name, whatsapp_confirmation_template, created_at, updated_at, whatsapp_satisfaction_template, whatsapp_birthday_template, whatsapp_balcao_followup_template, store_phone, store_address, store_cnpj, store_instagram, store_owner, logo_url, opening_hours, payment_methods, ai_notes, ai_enabled, max_agendamentos_dia, boleto_notify_phone_1, boleto_notify_phone_2, instagram_url, google_maps_url, subdomain, custom_domain, active, plan, trial_ends_at, asaas_customer_id, owner_email, custom_features, whatsapp_instance_url, whatsapp_provider, vehicle_type, onboarded, ai_monthly_limit, ai_monthly_budget_brl, whatsapp_bulk_paused, ai_stock_search_enabled, inspection_terms_text, delivery_terms_text, whatsapp_instance_auto, ai_budget_avulso_desde, max_por_horario, dia_acerto, checklist_moto, checklist_carro, usa_almoxarifado, dias_aviso_validade, alerta_validade_whatsapp, alerta_validade_enviado_em, usa_abertura_caixa, whatsapp_lojista_aviso_template, servicos_cnpj, servicos_razao_social, fiscal_ativo, fiscal_ambiente, fiscal_ncm_padrao, fiscal_cfop_padrao, fiscal_csosn_padrao, fiscal_origem_padrao, fiscal_regime, fiscal_icms_aliquota, fiscal_pis_cofins_cst, fiscal_pis_aliquota, fiscal_cofins_aliquota, fiscal_fcp_aliquota, fiscal_auto, fiscal_contador_doc, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em, fiado_exige_aprovacao, asaas_acrescimo_parcelas, loja_online_ativa, fiscal_auto_formas, asaas_notificar_cliente';
+
 export interface StoreSettings {
   id: string;
   company_name: string;
@@ -26,7 +34,6 @@ export interface StoreSettings {
   ai_notes: string;
   boleto_notify_phone_1?: string | null;
   boleto_notify_phone_2?: string | null;
-  asaas_api_key?: string | null;
   instagram_url?: string | null;
   google_maps_url?: string | null;
   opening_hours?: string | null;
@@ -113,7 +120,8 @@ export function useStoreSettings() {
   async function load() {
     setLoading(true);
     try {
-      const { data, error } = await supabase.from('store_settings').select('*').eq('id', storeId!).maybeSingle();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase as any).from('store_settings').select(COLUNAS_STORE_SETTINGS).eq('id', storeId!).maybeSingle();
       if (error) console.error('useStoreSettings error:', error);
       if (data) setSettings(data as StoreSettings);
     } finally {
@@ -124,11 +132,12 @@ export function useStoreSettings() {
   async function saveSettings(updated: Partial<StoreSettings>) {
     if (!settings) return;
     setSaving(true);
-    const { data, error } = await supabase
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any)
       .from('store_settings')
       .update(updated)
       .eq('id', settings.id)
-      .select()
+      .select(COLUNAS_STORE_SETTINGS)
       .single();
     setSaving(false);
     if (error) {
