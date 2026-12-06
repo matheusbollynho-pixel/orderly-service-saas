@@ -87,6 +87,7 @@ export function ConfigEntrega() {
       local_taxa: taxa,
       local_gratis_acima: gratis,
       local_prazo: f.local_prazo.trim() || CONFIG_PADRAO.local_prazo,
+      local_outros_entrega: f.local_outros_entrega,
       correios_ativo: correios,
       origem_cep: f.origem_cep || null,
       correios_dias_extra: diasExtra,
@@ -141,6 +142,7 @@ export function ConfigEntrega() {
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
+                    <p className="col-span-2 text-xs text-muted-foreground">Com bairros em Configurações › Loja › Entrega por bairro, cada bairro usa a sua regra e esta taxa vale para os bairros fora da lista.</p>
                     <div>
                       <Label>Taxa de entrega (R$)</Label>
                       <Input inputMode="decimal" value={f.local_taxa} onChange={(e) => set('local_taxa', e.target.value)} placeholder="10,00" />
@@ -149,6 +151,10 @@ export function ConfigEntrega() {
                       <Label>Grátis a partir de (R$)</Label>
                       <Input inputMode="decimal" value={f.local_gratis_acima} onChange={(e) => set('local_gratis_acima', e.target.value)} placeholder="vazio = nunca" />
                     </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-sm font-normal">Entregar em bairro fora da lista de bairros</Label>
+                    <Switch checked={f.local_outros_entrega} onCheckedChange={(v) => set('local_outros_entrega', v)} />
                   </div>
                   <div>
                     <Label>Prazo que o cliente vê</Label>

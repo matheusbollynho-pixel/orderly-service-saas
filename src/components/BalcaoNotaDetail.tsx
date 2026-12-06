@@ -23,6 +23,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Textarea } from '@/components/ui/textarea';
 import { ArrowLeft, Plus, Trash2, CheckCircle, XCircle, Package, Printer, Send, FileText, Link, Copy, CheckCheck, Loader2, HandCoins, Undo2 } from 'lucide-react';
 import { DevolverItemDialog, useDevolucoes } from '@/components/balcao/DevolverItem';
+import { TaxaEntregaBairro, PREFIXO_TAXA_ENTREGA } from '@/components/balcao/TaxaEntregaBairro';
 import { toast } from 'sonner';
 import { sendWhatsAppText, sendWhatsAppDocument } from '@/lib/whatsappService';
 import { supabase } from '@/integrations/supabase/client';
@@ -568,6 +569,21 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
     setSelectedProduct(null);
     // Calcula subtotal incluindo o item recém adicionado (items ainda não foi atualizado)
     const newSub = items.reduce((s, i) => s + i.unit_price * i.quantity, 0) + effectivePrice * qty;
+    await saveTotals(discPct, newSub);
+  };
+
+  // Taxa de entrega pelo bairro (Configurações › Loja › Entrega por bairro): entra como item avulso
+  const lancarTaxaEntrega = async (descricao: string, valor: number) => {
+    await addItem({
+      order_id: order.id,
+      type: 'avulso',
+      product_id: null,
+      description: descricao,
+      quantity: 1,
+      unit_price: valor,
+      total_price: valor,
+    });
+    const newSub = items.reduce((s, i) => s + i.unit_price * i.quantity, 0) + valor;
     await saveTotals(discPct, newSub);
   };
 
@@ -1277,6 +1293,13 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
                     <Plus className="h-4 w-4" /> Add
                   </Button>
                 </div>
+              </div>
+              <div className="mt-2">
+                <TaxaEntregaBairro
+                  disabled={!canAct}
+                  subtotal={items.filter(i => !i.description?.startsWith(PREFIXO_TAXA_ENTREGA)).reduce((s, i) => s + i.unit_price * i.quantity, 0)}
+                  onAdicionar={lancarTaxaEntrega}
+                />
               </div>
             </div>
           )}

@@ -22,6 +22,7 @@ import { TabelaJurosParcelas } from '@/components/cobranca/TabelaJurosParcelas';
 import { ContasAsaas } from '@/components/cobranca/ContasAsaas';
 import { MelhorEnvioConexao } from '@/components/config/MelhorEnvioConexao';
 import { ConfigEntrega } from '@/components/config/ConfigEntrega';
+import { EntregaBairros } from '@/components/config/EntregaBairros';
 
 type MessageKey = 'whatsapp_confirmation_template' | 'whatsapp_satisfaction_template' | 'whatsapp_birthday_template' | 'whatsapp_balcao_followup_template' | 'whatsapp_lojista_aviso_template';
 
@@ -499,6 +500,8 @@ export default function ConfigToolsPage() {
               <Button className="w-full" disabled={saving} onClick={handleSave}>
                 {saving ? 'Salvando...' : 'Salvar informações'}
               </Button>
+
+              {isOwner && <EntregaBairros />}
             </>
           )}
         </TabsContent>

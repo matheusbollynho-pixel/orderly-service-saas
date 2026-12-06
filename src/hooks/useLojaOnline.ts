@@ -254,6 +254,7 @@ export interface LojaConfig {
   local_taxa: number;
   local_gratis_acima: number | null;
   local_prazo: string;
+  local_outros_entrega: boolean;    // com tabela de bairros: entrega em bairro fora da lista (com a taxa acima)?
   correios_ativo: boolean;
   origem_cep: string | null;        // CEP de onde a loja posta (Melhor Envio)
   correios_dias_extra: number;      // dias somados ao prazo da transportadora (separar/postar)
@@ -272,6 +273,7 @@ export const CONFIG_PADRAO: Omit<LojaConfig, 'store_id'> = {
   local_taxa: 0,
   local_gratis_acima: null,
   local_prazo: 'Entrega em até 1 dia útil',
+  local_outros_entrega: true,
   correios_ativo: false,
   origem_cep: null,
   correios_dias_extra: 1,
@@ -294,6 +296,7 @@ export function useLojaConfig() {
         local_taxa: Number(c.local_taxa) || 0,
         local_gratis_acima: c.local_gratis_acima == null ? null : Number(c.local_gratis_acima),
         pix_desconto_pct: Number(c.pix_desconto_pct) || 0,
+        local_outros_entrega: c.local_outros_entrega !== false,
         origem_cep: c.origem_cep ?? null,
         correios_dias_extra: c.correios_dias_extra == null ? 1 : Number(c.correios_dias_extra),
         cartao_parcelas_max: Number(c.cartao_parcelas_max) || 1,
