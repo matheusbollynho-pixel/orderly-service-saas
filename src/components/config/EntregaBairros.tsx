@@ -7,10 +7,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Loader2, MapPin, Pencil, Trash2, Plus } from 'lucide-react';
+import { Loader2, MapPin, Pencil, Trash2, Plus, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useBairros, useSalvarBairro, useAdicionarBairros, useExcluirBairro } from '@/hooks/useBairros';
-import { NOME_REGRA, resumoRegra, type Bairro, type RegraBairro } from '@/lib/entregaBairro';
+import { NOME_REGRA, resumoRegra, acharBairro, bairroDoCep, type Bairro, type RegraBairro } from '@/lib/entregaBairro';
 import { confirmar } from '@/components/v2/Confirmacao';
 
 const numero = (v: string) => {
@@ -113,6 +113,41 @@ function LinhaBairro({ b }: { b: Bairro }) {
   );
 }
 
+/** O dono digita um CEP e vê o bairro que os Correios devolvem e a regra que vai valer (o site faz igual). */
+function TestarCep({ bairros }: { bairros: Bairro[] }) {
+  const [cep, setCep] = useState('');
+  const [buscando, setBuscando] = useState(false);
+  const [res, setRes] = useState<string | null>(null);
+
+  const testar = async () => {
+    const d = cep.replace(/\D/g, '');
+    if (d.length !== 8) { setRes('Digite um CEP com 8 números.'); return; }
+    setBuscando(true);
+    const r = await bairroDoCep(d);
+    setBuscando(false);
+    if (!r) { setRes('CEP não encontrado nos Correios. No site, ele cai na regra de bairro fora da lista.'); return; }
+    if (!r.bairro) { setRes(`${r.cidade}: CEP geral, sem bairro. No site, cai na regra de bairro fora da lista.`); return; }
+    const b = acharBairro(bairros, r.bairro);
+    setRes(b
+      ? `${r.rua ? r.rua + ' · ' : ''}${r.bairro} → ${b.nome}: ${resumoRegra(b)}`
+      : `${r.rua ? r.rua + ' · ' : ''}${r.bairro} → não está na lista (vale a regra de fora da lista). Use o nome "${r.bairro}" para cadastrar.`);
+  };
+
+  return (
+    <div className="space-y-1.5 rounded-md bg-muted/30 p-2">
+      <Label className="text-xs">Testar um CEP (confere se o bairro do cliente bate com a lista)</Label>
+      <div className="flex gap-2">
+        <Input inputMode="numeric" value={cep} onChange={(e) => setCep(e.target.value)} placeholder="48603-500"
+          onKeyDown={(e) => e.key === 'Enter' && testar()} />
+        <Button size="sm" variant="outline" className="gap-1" disabled={buscando} onClick={testar}>
+          {buscando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} Testar
+        </Button>
+      </div>
+      {res && <p className="text-xs">{res}</p>}
+    </div>
+  );
+}
+
 export function EntregaBairros() {
   const { data: bairros, isLoading } = useBairros();
   const adicionar = useAdicionarBairros();
@@ -155,6 +190,8 @@ export function EntregaBairros() {
           {adicionar.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} Adicionar
         </Button>
       </div>
+
+      <TestarCep bairros={bairros ?? []} />
 
       {isLoading ? (
         <div className="flex justify-center py-4"><Loader2 className="h-5 w-5 animate-spin" /></div>

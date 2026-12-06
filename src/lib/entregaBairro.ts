@@ -19,9 +19,37 @@ export const NOME_REGRA: Record<RegraBairro, string> = {
   nao_entrega: 'Não entrega',
 };
 
-/** Mesmo critério do banco (bairro_norm): sem acento, minúsculo, só letras/números. */
-export const normBairro = (s: string) =>
-  s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// Mesmo critério do banco (bairro_norm, migração 20261206015): sem acento, minúsculo, só letras/números,
+// romano isolado vira número, abreviações comuns por extenso e a palavra "bairro" ignorada.
+const TROCAS: [string, string][] = [
+  [' bairro ', ' '], [' jd ', ' jardim '], [' vl ', ' vila '], [' nsa sra ', ' nossa senhora '], [' n sra ', ' nossa senhora '],
+  [' sto ', ' santo '], [' sta ', ' santa '],
+  [' vi ', ' 6 '], [' iv ', ' 4 '], [' iii ', ' 3 '], [' ii ', ' 2 '], [' i ', ' 1 '], [' v ', ' 5 '],
+];
+export function normBairro(s: string): string {
+  let t = ' ' + s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  for (const [a, b] of TROCAS) t = t.split(a).join(b);
+  return t.replace(/ +/g, ' ').trim();
+}
+
+/** Bairro da tabela que corresponde ao nome (ex.: o que os Correios devolvem para o CEP). */
+export const acharBairro = (lista: Bairro[], nome: string) => {
+  const n = normBairro(nome);
+  return n ? lista.find((b) => normBairro(b.nome) === n) ?? null : null;
+};
+
+/** Bairro e rua de um CEP (ViaCEP, o mesmo serviço que o site usa). */
+export async function bairroDoCep(cep: string): Promise<{ bairro: string; rua: string; cidade: string } | null> {
+  const d = cep.replace(/\D/g, '');
+  if (d.length !== 8) return null;
+  try {
+    const j = await (await fetch(`https://viacep.com.br/ws/${d}/json/`)).json();
+    if (j.erro) return null;
+    return { bairro: j.bairro || '', rua: j.logradouro || '', cidade: j.localidade ? `${j.localidade}-${j.uf}` : '' };
+  } catch {
+    return null;
+  }
+}
 
 export type ResultadoBairro =
   | { entrega: true; valor: number }
