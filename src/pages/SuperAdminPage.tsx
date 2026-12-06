@@ -1427,7 +1427,7 @@ export default function SuperAdminPage() {
             </div>
             <div>
               <label className="text-xs text-muted-foreground">Senha *</label>
-              <Input type="password" value={demoClient.owner_password} onChange={e => setDemoClient(p => ({ ...p, owner_password: e.target.value }))} placeholder="Mínimo 6 caracteres" />
+              <Input type="password" value={demoClient.owner_password} onChange={e => setDemoClient(p => ({ ...p, owner_password: e.target.value }))} placeholder="Mínimo 8 caracteres" />
             </div>
           </div>
           <DialogFooter>
@@ -1478,7 +1478,7 @@ export default function SuperAdminPage() {
             </div>
             <div>
               <label className="text-xs text-muted-foreground">Senha inicial *</label>
-              <Input type="password" value={newClient.owner_password} onChange={e => setNewClient(p => ({ ...p, owner_password: e.target.value }))} placeholder="Mínimo 6 caracteres" />
+              <Input type="password" value={newClient.owner_password} onChange={e => setNewClient(p => ({ ...p, owner_password: e.target.value }))} placeholder="Mínimo 8 caracteres" />
             </div>
             <p className="text-xs font-semibold text-muted-foreground uppercase pt-1">Assinatura</p>
             <div className="grid grid-cols-2 gap-2">

@@ -56,6 +56,19 @@ Deno.serve(async (req) => {
       .order('valor')
     if (recentes?.length) return json({ opcoes: recentes.map(({ id, ...o }) => ({ cotacao_id: id, ...o, valor: Number(o.valor) })) })
 
+    // Catraca: cotação nova chama a API do Melhor Envio com a conta da loja. Robô trocando CEP sem parar
+    // esgotaria o limite da conta e derrubaria o frete do site. Por IP (20/min) e por loja (300/h).
+    // Estourou: responde "indisponível" (o site mostra "Não conseguimos calcular o frete agora").
+    const ip = (req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')?.split(',')[0] || 'sem-ip').trim()
+    const [{ data: okIp }, { data: okLoja }] = await Promise.all([
+      admin.rpc('verificar_limite_taxa', { p_chave: `frete:ip:${ip}`, p_max: 20, p_janela_seg: 60 }),
+      admin.rpc('verificar_limite_taxa', { p_chave: `frete:loja:${storeId}`, p_max: 300, p_janela_seg: 3600 }),
+    ])
+    if (okIp === false || okLoja === false) {
+      console.warn('melhor-envio-frete limite', storeId, okIp === false ? 'ip' : 'loja')
+      return SEM('indisponivel')
+    }
+
     const ids = [...new Set(itens.map((i) => i.product_id))]
     const { data: prods } = await admin.from('inventory_products')
       .select('id, name, sale_price, promotional_price, site_peso_kg, site_altura_cm, site_largura_cm, site_comprimento_cm')

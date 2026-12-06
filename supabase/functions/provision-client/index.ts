@@ -64,6 +64,23 @@ Deno.serve(async (req) => {
     if (!company_name || !owner_email || !owner_password) {
       return new Response(JSON.stringify({ error: 'company_name, owner_email e owner_password são obrigatórios' }), { status: 400, headers: corsHeaders })
     }
+    if (String(owner_password).length < 8) {
+      return new Response(JSON.stringify({ error: 'A senha precisa ter pelo menos 8 caracteres.' }), { status: 400, headers: corsHeaders })
+    }
+
+    // Catraca do cadastro público: aqui o usuário é criado pela via administrativa (e-mail já confirmado), então
+    // NÃO passa pela confirmação de e-mail nem pelo limite de cadastros por IP do Supabase. Super admin não conta.
+    if (!isSuperAdmin) {
+      const ip = (req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')?.split(',')[0] || 'sem-ip').trim()
+      const [{ data: okIp }, { data: okGeral }] = await Promise.all([
+        sb.rpc('verificar_limite_taxa', { p_chave: `cadastro:ip:${ip}`, p_max: 3, p_janela_seg: 3600 }),
+        sb.rpc('verificar_limite_taxa', { p_chave: 'cadastro:geral', p_max: 30, p_janela_seg: 3600 }),
+      ])
+      if (okIp === false || okGeral === false) {
+        console.warn('provision: limite de cadastros', okIp === false ? 'ip' : 'geral')
+        return new Response(JSON.stringify({ error: 'Muitos cadastros seguidos. Tente de novo mais tarde ou fale com o suporte.' }), { status: 429, headers: corsHeaders })
+      }
+    }
 
     console.log('provision: iniciando para', owner_email, '| company:', company_name)
 

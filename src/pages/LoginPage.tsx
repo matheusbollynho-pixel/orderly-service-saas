@@ -7,6 +7,15 @@ import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 
+// Erros de senha do Supabase em português (regras do painel: mínimo 8, bloqueia senha vazada, troca segura)
+function erroSenha(msg: string): string {
+  if (/known to be weak|easy to guess|pwned|leaked/i.test(msg)) return 'Essa senha é muito comum ou já apareceu em vazamentos na internet. Escolha outra.';
+  if (/password should be at least|weak password/i.test(msg)) return 'A senha precisa ter pelo menos 8 caracteres.';
+  if (/same password|different from the old/i.test(msg)) return 'A nova senha precisa ser diferente da atual.';
+  if (/reauthenticat/i.test(msg)) return 'Por segurança, entre de novo antes de trocar a senha.';
+  return msg;
+}
+
 export function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,7 +40,7 @@ export function LoginPage() {
 
   const handleCadastro = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (cadSenha.length < 6) { toast.error('Senha deve ter pelo menos 6 caracteres'); return; }
+    if (cadSenha.length < 8) { toast.error('Senha deve ter pelo menos 8 caracteres'); return; }
     setCadLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke('provision-client', {
@@ -46,7 +55,11 @@ export function LoginPage() {
         },
       });
       if (error || !data?.success) {
-        const msg = data?.error || error?.message || 'Erro ao criar conta';
+        // Resposta de erro (400/429) vem no corpo; o invoke só devolve "non-2xx" na mensagem
+        let corpo: string | undefined = data?.error;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if (!corpo && (error as any)?.context?.json) { try { corpo = (await (error as any).context.json())?.error; } catch { /* sem corpo */ } }
+        const msg = erroSenha(corpo || error?.message || 'Erro ao criar conta');
         if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('exists')) {
           toast.error('Este e-mail já tem uma conta. Use "Esqueci minha senha" para recuperar o acesso.');
         } else {
@@ -69,15 +82,15 @@ export function LoginPage() {
       toast.error('As senhas não coincidem');
       return;
     }
-    if (newPassword.length < 6) {
-      toast.error('A senha deve ter pelo menos 6 caracteres');
+    if (newPassword.length < 8) {
+      toast.error('A senha deve ter pelo menos 8 caracteres');
       return;
     }
     setLoading(true);
     try {
       const { error } = await supabase.auth.updateUser({ password: newPassword });
       if (error) {
-        toast.error('Erro ao definir senha', { description: error.message });
+        toast.error('Erro ao definir senha', { description: erroSenha(error.message) });
       } else {
         toast.success('Senha definida! Bem-vindo ao SpeedSeek OS!');
         // Redireciona para o app (reload limpa o INITIAL_URL_HASH)
@@ -181,7 +194,7 @@ export function LoginPage() {
                 <Input type="email" placeholder="seu@email.com" value={cadEmail} onChange={e => setCadEmail(e.target.value)} required disabled={cadLoading} className="!bg-muted/50 border-border/50 text-foreground placeholder:text-muted-foreground" />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-foreground text-xs">Senha (mínimo 6 caracteres)</Label>
+                <Label className="text-foreground text-xs">Senha (mínimo 8 caracteres)</Label>
                 <Input type="password" placeholder="••••••••" value={cadSenha} onChange={e => setCadSenha(e.target.value)} required disabled={cadLoading} className="!bg-muted/50 border-border/50 text-foreground placeholder:text-muted-foreground" />
               </div>
               <div className="space-y-1.5">
