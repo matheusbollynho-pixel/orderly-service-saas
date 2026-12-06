@@ -3,6 +3,8 @@
  * Chamado após cada envio de cobrança (manual ou automático).
  * Usa Claude para analisar o contexto do fiado e decidir
  * quando enviar a próxima mensagem (next_reminder_at).
+ * Segurança: verify_jwt = false no config, então a função confere sozinha quem chama —
+ * membro ativo da loja do fiado (login) ou o próprio servidor (chave service role).
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { logAiUsage, checkAiBudget } from '../_shared/aiUsage.ts'
@@ -68,6 +70,20 @@ Deno.serve(async (req) => {
 
     if (error || !fiado) {
       return new Response(JSON.stringify({ error: 'Fiado não encontrado' }), { status: 404, headers: { ...CORS, 'Content-Type': 'application/json' } })
+    }
+
+    // Quem chama: o servidor (service role) ou alguém logado que é membro ativo da loja deste fiado
+    const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '')
+    if (jwt !== Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) {
+      const { data: u } = jwt ? await sb.auth.getUser(jwt) : { data: null }
+      if (!u?.user) {
+        return new Response(JSON.stringify({ error: 'Não autorizado' }), { status: 401, headers: { ...CORS, 'Content-Type': 'application/json' } })
+      }
+      const { data: membro } = await sb.from('store_members').select('id')
+        .eq('user_id', u.user.id).eq('store_id', fiado.store_id).eq('active', true).maybeSingle()
+      if (!membro) {
+        return new Response(JSON.stringify({ error: 'Fiado não encontrado' }), { status: 404, headers: { ...CORS, 'Content-Type': 'application/json' } })
+      }
     }
 
     const today = new Date().toISOString().split('T')[0]
