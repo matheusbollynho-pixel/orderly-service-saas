@@ -746,8 +746,11 @@ Deno.serve(async (req) => {
     }
 
     if (p.acao === 'inutilizar' || p.acao === 'consultar_inutilizacao') {
-      const { data: pode } = await comoUsuario.rpc('pode_acao', { acao: 'estornar' })
-      if (pode !== true) return erro('Sem permissão para inutilizar numeração. Peça ao gerente.', 403)
+      // Inutilizar: só dono ou gerente (ação "inutilizar_nota", vem desmarcada). Consultar o andamento: quem pode estornar.
+      const { data: pode } = p.acao === 'inutilizar'
+        ? await comoUsuario.rpc('pode_acao_restrita', { acao: 'inutilizar_nota' })
+        : await comoUsuario.rpc('pode_acao', { acao: 'estornar' })
+      if (pode !== true) return erro('Sem permissão para inutilizar numeração. Peça ao dono ou gerente.', 403)
       if (p.acao === 'consultar_inutilizacao') {
         const { data: inu } = await admin.from('fiscal_inutilizacoes').select('id, emissor_id, ambiente, fornecedor_id')
           .eq('id', p.inutilizacao_id).eq('store_id', loja).maybeSingle()

@@ -32,6 +32,10 @@ export type MemberPermissions = {
   abrir_fechar_caixa: boolean;
   /** Liberar cliente para fiado e mudar o limite (ausente = NÃO pode; só o dono ou quem tiver marcado) */
   aprovar_fiado?: boolean;
+  /** Ações de gerente (ausente = NÃO pode; só o dono ou quem tiver marcado) */
+  salario_comissao?: boolean;
+  tipos_cliente?: boolean;
+  inutilizar_nota?: boolean;
 };
 
 export function useAuth() {

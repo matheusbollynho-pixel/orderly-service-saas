@@ -16,7 +16,9 @@ const db = supabase as any;
 interface Inut { id: string; serie: string; numero_de: number; numero_ate: number; motivo: string; status: string; retorno: string | null; created_at: string }
 
 export function NumerosParaInutilizar({ ambiente }: { ambiente: 'sandbox' | 'producao' }) {
-  const { storeId } = useStore();
+  const { storeId, permissions } = useStore();
+  // Inutilizar: dono ou gerente (ação "Inutilizar numeração de nota"; o servidor também confere)
+  const pode = permissions.inutilizar_nota === true;
   const qc = useQueryClient();
   const [enviando, setEnviando] = useState(false);
   const [verHistorico, setVerHistorico] = useState(false);
@@ -97,9 +99,11 @@ export function NumerosParaInutilizar({ ambiente }: { ambiente: 'sandbox' | 'pro
               {grupos.map((g) => `Série ${g.serie}: ${g.faixas.map(textoFaixa).join(', ')}`).join(' · ')} — notas recusadas não usam o número; a SEFAZ exige inutilizar.
             </p>
           </div>
-          <Button size="sm" className="h-8 gap-1.5 text-xs" disabled={enviando} onClick={inutilizar}>
-            {enviando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />} Inutilizar
-          </Button>
+          {pode ? (
+            <Button size="sm" className="h-8 gap-1.5 text-xs" disabled={enviando} onClick={inutilizar}>
+              {enviando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Ban className="h-3.5 w-3.5" />} Inutilizar
+            </Button>
+          ) : <p className="text-[11px] text-amber-600">Só o dono ou o gerente inutiliza.</p>}
         </div>
       )}
       <button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:underline" onClick={() => setVerHistorico((v) => !v)}>

@@ -146,7 +146,7 @@ function ListaClientes({ onAbrir }: { onAbrir: (id: string | 'novo' | 'tipos') =
           <p className="text-xs text-muted-foreground">{total != null ? `${total.toLocaleString('pt-BR')} clientes ativos` : ' '}</p>
         </div>
         <div className="flex gap-1.5">
-          {(permissions.dar_desconto !== false || tipos.length > 0) && (
+          {(permissions.tipos_cliente === true || tipos.length > 0) && (
             <Button size="sm" variant="outline" onClick={() => onAbrir('tipos')}><Tags className="h-4 w-4 mr-1" /> Preço especial</Button>
           )}
           <Button size="sm" onClick={() => onAbrir('novo')}><Plus className="h-4 w-4 mr-1" /> Novo cliente</Button>
@@ -210,7 +210,7 @@ function FichaCliente({ id, onVoltar, onCriado, onOpenOrder, onOpenBalcaoOrder, 
   const { storeId, permissions } = useStore();
   const qc = useQueryClient();
   const { data: tipos = [] } = useTiposCliente();
-  const podeTipo = permissions.dar_desconto !== false;
+  const podeTipo = permissions.tipos_cliente === true; // dono ou gerente (ação "Tipos de cliente")
   const [form, setForm] = useState<ClienteForm>(VAZIO);
   const [salvando, setSalvando] = useState(false);
 
@@ -664,7 +664,7 @@ function CampoTipo({ form, tipos, pode, mudou, onMudar }: {
           ) : null}
         </>
       )}
-      {!pode && <p className="text-[11px] text-muted-foreground">Só quem pode dar desconto muda o preço especial do cliente.</p>}
+      {!pode && <p className="text-[11px] text-muted-foreground">Preço especial do cliente: só o dono ou o gerente muda.</p>}
       {pode && mudou && <p className="text-[11px] font-medium text-amber-500">Clique em "Salvar alterações" para gravar.</p>}
     </div>
   );
@@ -674,7 +674,7 @@ const TIPO_NOVO = { nome: '', desconto_pct: '10', usa_preco_atacado: false, vali
 
 function TiposDeCliente({ onVoltar }: { onVoltar: () => void }) {
   const { permissions } = useStore();
-  const pode = permissions.dar_desconto !== false;
+  const pode = permissions.tipos_cliente === true; // dono ou gerente (ação "Tipos de cliente")
   const qc = useQueryClient();
   const { data: tipos = [], isLoading } = useTiposCliente();
   const [editando, setEditando] = useState<(typeof TIPO_NOVO & { id?: string; ativo?: boolean }) | null>(null);
@@ -729,7 +729,7 @@ function TiposDeCliente({ onVoltar }: { onVoltar: () => void }) {
         </button>
       ))}
       {pode && !editando && <Button size="sm" onClick={() => setEditando({ ...TIPO_NOVO, nome: tipos.length === 0 ? 'Lojista' : '' })}><Plus className="h-4 w-4 mr-1" /> Novo grupo</Button>}
-      {!pode && <p className="text-xs text-muted-foreground">Só quem pode dar desconto cria ou muda os grupos.</p>}
+      {!pode && <p className="text-xs text-muted-foreground">Só o dono ou o gerente cria ou muda os grupos.</p>}
 
       {editando && (
         <div className="rounded-xl border bg-card p-3 space-y-3">

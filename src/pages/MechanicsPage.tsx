@@ -182,7 +182,9 @@ const VAZIO: Form = {
 
 function FichaPessoa({ id, onVoltar, onCriada }: { id: string | null; onVoltar: () => void; onCriada: (id: string) => void }) {
   const { pessoas, membros } = useEquipe();
-  const { isOwner, storeId } = useStore();
+  const { isOwner, storeId, permissions } = useStore();
+  // Salário e comissão: dono ou login com a ação "Salário e comissão" (o banco também confere)
+  const podePagto = isOwner || permissions.salario_comissao === true;
   const qc = useQueryClient();
   const pessoa = id ? (pessoas.data ?? []).find((p) => p.id === id) : undefined;
   const [form, setForm] = useState<Form>(VAZIO);
@@ -309,27 +311,30 @@ function FichaPessoa({ id, onVoltar, onCriada }: { id: string | null; onVoltar: 
         <div className="rounded-lg border p-3 space-y-2">
           <label className="flex items-center gap-2 text-sm font-medium"><Switch checked={form.faz_os} onCheckedChange={(v) => set('faz_os', v)} /> Faz serviço na OS (oficina / capotaria)</label>
           {form.faz_os && (
-            <div className="grid grid-cols-2 gap-2">
+            <fieldset disabled={!podePagto} className="grid grid-cols-2 gap-2 disabled:opacity-60">
               <Campo label="Comissão serviços (%)"><Input inputMode="decimal" value={form.comissao_servicos} onChange={(e) => set('comissao_servicos', e.target.value)} /></Campo>
               <Campo label="Comissão peças (%)"><Input inputMode="decimal" value={form.comissao_pecas} onChange={(e) => set('comissao_pecas', e.target.value)} /></Campo>
-            </div>
+            </fieldset>
           )}
         </div>
         <div className="rounded-lg border p-3 space-y-2">
           <label className="flex items-center gap-2 text-sm font-medium"><Switch checked={form.atende_balcao} onCheckedChange={(v) => set('atende_balcao', v)} /> Atende no balcão (vendas)</label>
           {form.atende_balcao && (
-            <div className="space-y-2">
+            <fieldset disabled={!podePagto} className="space-y-2 disabled:opacity-60">
               <Campo label="Comissão nas vendas (%)"><Input inputMode="decimal" value={form.comissao_balcao} onChange={(e) => set('comissao_balcao', e.target.value)} /></Campo>
               <label className="flex items-center gap-2 text-xs"><Switch checked={form.comissao_balcao_pecas} onCheckedChange={(v) => set('comissao_balcao_pecas', v)} /> Comissão também nas peças das OS que ele abrir</label>
-            </div>
+            </fieldset>
           )}
         </div>
+        {!podePagto && (form.faz_os || form.atende_balcao) && <p className="text-[11px] text-amber-600">Salário e comissão: só o dono ou o gerente altera.</p>}
         {!form.faz_os && !form.atende_balcao && (
           <p className="text-[11px] text-muted-foreground">Sem nenhum marcado, a pessoa fica só no cadastro (não aparece para escolher na OS nem no balcão).</p>
         )}
       </Secao>
 
       <Secao titulo="Como recebe">
+        {!podePagto && <p className="text-[11px] text-amber-600">Salário e comissão: só o dono ou o gerente altera.</p>}
+        <fieldset disabled={!podePagto} className="space-y-3 disabled:opacity-60">
         <div className="flex flex-wrap gap-1">
           {FORMAS_PAGTO.map((f) => (
             <Button key={f.v} type="button" size="sm" variant={form.forma_pagamento === f.v ? 'default' : 'outline'} className="h-8 text-xs" onClick={() => set('forma_pagamento', f.v)}>{f.n}</Button>
@@ -368,6 +373,7 @@ function FichaPessoa({ id, onVoltar, onCriada }: { id: string | null; onVoltar: 
               onChange={(e) => { const n = parseInt(e.target.value.replace(/\D/g, ''), 10); set('dia_pagamento', Number.isNaN(n) ? null : Math.min(31, Math.max(1, n))); }} />
           </Campo>
         )}
+        </fieldset>
       </Secao>
 
       <Secao titulo="Dados para pagar">

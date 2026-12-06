@@ -57,6 +57,9 @@ const ACOES: { key: keyof MemberPermissions; label: string; ajuda: string }[] = 
   { key: 'pagar_equipe', label: 'Pagar a equipe', ajuda: 'Fechar e desfazer pagamentos de salário e comissão.' },
   { key: 'abrir_fechar_caixa', label: 'Abrir e fechar o caixa', ajuda: 'Abertura com troco e fechamento com contagem da gaveta.' },
   { key: 'aprovar_fiado', label: 'Aprovar fiado', ajuda: 'Liberar cliente para comprar fiado e mudar o limite dele. Vem desmarcado: só o dono, até marcar.' },
+  { key: 'salario_comissao', label: 'Salário e comissão', ajuda: 'Mudar % de comissão, salário fixo e dia de pagamento na tela Equipe. Vem desmarcado: só o dono, até marcar (gerente).' },
+  { key: 'tipos_cliente', label: 'Tipos de cliente (preço de lojista)', ajuda: 'Criar e mudar tipos de cliente e colocar um cliente num tipo. Vem desmarcado: só o dono, até marcar (gerente).' },
+  { key: 'inutilizar_nota', label: 'Inutilizar numeração de nota', ajuda: 'Inutilizar na SEFAZ os números de notas recusadas. Vem desmarcado: só o dono, até marcar (gerente).' },
 ];
 
 const COMPARTILHADA = 'compartilhada';
@@ -66,7 +69,7 @@ export const DEFAULT_PERMISSIONS: MemberPermissions = {
   caixa: false, balcao: false, relatorios: false, boletos: false, fiados: false,
   estoque: false, equipe: false, pos_venda: false, satisfacao: false, clientes: true,
   editar_itens_os: true, excluir_os: true, dar_desconto: true, estornar: true, ajustar_estoque: true, pagar_equipe: true, abrir_fechar_caixa: true,
-  aprovar_fiado: false,
+  aprovar_fiado: false, salario_comissao: false, tipos_cliente: false, inutilizar_nota: false,
 };
 
 export const MAX_MEMBERS: Record<string, number> = { basic: 2, trial: 2 };
