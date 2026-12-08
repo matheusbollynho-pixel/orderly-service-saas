@@ -503,9 +503,10 @@ export function MaterialsNote({
           <div className="border-t border-border/30 pt-4 space-y-3">
             <h4 className="font-semibold text-foreground text-sm">Adicionar novo material</h4>
             <div className="space-y-3">
-              <div className="flex gap-2 items-end">
+              {/* Celular: Descrição em linha inteira em cima; Qtd + Valor embaixo. Computador: tudo numa linha. */}
+              <div className="flex flex-wrap sm:flex-nowrap gap-2 items-end">
                 {fr ? (
-                  <div className="w-32">
+                  <div className="w-32 order-2 sm:order-none">
                     <label className="text-xs font-semibold text-foreground block mb-1">Quanto usou</label>
                     <div className="flex gap-1">
                       <Input
@@ -525,12 +526,12 @@ export function MaterialsNote({
                     </div>
                   </div>
                 ) : usandoParte ? (
-                  <div className="w-16">
+                  <div className="w-16 order-2 sm:order-none">
                     <label className="text-xs font-semibold text-foreground block mb-1">Qtd</label>
                     <div className="h-8 flex items-center justify-center rounded-md border border-border/50 bg-muted/50 text-xs">parte</div>
                   </div>
                 ) : (
-                <div className="w-16">
+                <div className="w-20 sm:w-16 order-2 sm:order-none">
                   <label className="text-xs font-semibold text-foreground block mb-1">Qtd</label>
                   <Select value={newMaterial.quantidade || '01'} onValueChange={(value) => setNewMaterial({ ...newMaterial, quantidade: value })}>
                     <SelectTrigger className="h-8 text-xs text-center bg-muted/50 border-border/50">
@@ -544,7 +545,7 @@ export function MaterialsNote({
                   </Select>
                 </div>
                 )}
-                <div className="flex-1 relative" ref={suggestionsRef}>
+                <div className="basis-full sm:basis-auto sm:flex-1 min-w-0 order-1 sm:order-none relative" ref={suggestionsRef}>
                   <label className="text-xs font-semibold text-foreground block mb-1">
                     Descrição{' '}
                     {newMaterial.product_id
@@ -563,8 +564,8 @@ export function MaterialsNote({
                     autoComplete="off"
                     spellCheck
                     lang="pt-BR"
-                    rows={1}
-                    className="h-8 min-h-0 py-1 resize-none bg-muted/50 border-border/50"
+                    rows={Math.min(3, Math.max(1, Math.ceil((newMaterial.descricao || '').length / 32)))}
+                    className="min-h-9 py-1.5 sm:h-8 sm:min-h-0 sm:py-1 resize-none bg-muted/50 border-border/50"
                   />
                   {showSuggestions && (
                     <div className="absolute top-full left-0 right-0 z-[100] mt-1 rounded-md border border-border bg-popover shadow-lg max-h-52 overflow-y-auto">
@@ -580,7 +581,7 @@ export function MaterialsNote({
                           >
                             <Package className="h-3 w-3 text-muted-foreground flex-shrink-0" />
                             <div className="flex-1 min-w-0">
-                              <span className="font-medium truncate block">{p.name}</span>
+                              <span className="font-medium block break-words">{p.name}</span>
                               <span className="text-muted-foreground">{p.code} · Estoque: {p.stock_current} {p.unit} · R$ {precoPeca(p).toFixed(2)}{tipoPecas && precoPeca(p) !== p.sale_price ? ` (${tipoPecas.nome})` : ''}</span>
                             </div>
                             {p.stock_current <= 0 && <span className="text-red-500 flex-shrink-0">Zerado</span>}
@@ -591,7 +592,7 @@ export function MaterialsNote({
                     </div>
                   )}
                 </div>
-                <div className="w-24">
+                <div className="flex-1 sm:flex-none sm:w-24 order-3 sm:order-none">
                   <label className="text-xs font-semibold text-foreground block mb-1">{fr ? `R$ por ${fr.grande}` : 'Valor (R$)'}</label>
                   <Input
                     type="number"
