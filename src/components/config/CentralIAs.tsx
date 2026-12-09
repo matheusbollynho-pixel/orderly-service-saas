@@ -2,15 +2,18 @@
 // Cada uma com o que faz, liga/desliga (salva na hora) e quanto foi usada no mês.
 // O gasto aparece só em % do limite: o lojista não precisa saber quanto em reais vem no plano.
 // Loja sem o plano com IA vê a mesma lista trancada, com o botão do plano (vitrine).
+// A IA do aniversário não aparece aqui: a chave dela fica em Mensagens › Aniversário, junto do texto.
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Bot, Cake, ChartColumn, Lock, Package, ReceiptText, Star } from 'lucide-react';
+import { Bot, Cake, ChartColumn, Lock, Package, ReceiptText, Sparkles, Star } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { StoreSettings } from '@/hooks/useStoreSettings';
 import { CHAVE_IAS_DA_LOJA } from '@/hooks/useIasDaLoja';
+import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { UpgradeModal } from '@/components/UpgradeModal';
 import { CATEGORIAS_IA, IAS, iaLigada, type IaId } from '../../../supabase/functions/_shared/iasCatalogo';
 import { PLAN_BUDGET_BRL, USD_TO_BRL } from '../../../supabase/functions/_shared/aiUsage';
 
@@ -27,6 +30,73 @@ function Chave({ ligada, onClick, disabled, titulo }: { ligada: boolean; onClick
   );
 }
 
+/** Liga/desliga uma IA na hora (ai_enabled para o atendimento, ia_desligadas para as outras) */
+function useChavesIa(settings: StoreSettings | null, onAtendimentoMudou?: (ligada: boolean) => void) {
+  const qc = useQueryClient();
+  const storeId = settings?.id;
+  const [desligadas, setDesligadas] = useState<string[] | null>(null);
+  const [atendimento, setAtendimento] = useState<boolean | null>(null);
+  const [salvando, setSalvando] = useState<IaId | null>(null);
+  const loja = { ia_desligadas: desligadas ?? settings?.ia_desligadas ?? [], ai_enabled: atendimento ?? settings?.ai_enabled ?? true };
+
+  const alternar = async (id: IaId) => {
+    if (!storeId || salvando) return;
+    const ligar = !iaLigada(loja, id);
+    setSalvando(id);
+    try {
+      if (id === 'atendimento') {
+        const { error } = await db.from('store_settings').update({ ai_enabled: ligar }).eq('id', storeId);
+        if (error) throw error;
+        setAtendimento(ligar);
+        onAtendimentoMudou?.(ligar);
+      } else {
+        const novas = ligar ? loja.ia_desligadas.filter((x) => x !== id) : [...new Set([...loja.ia_desligadas, id])];
+        const { error } = await db.from('store_settings').update({ ia_desligadas: novas }).eq('id', storeId);
+        if (error) throw error;
+        setDesligadas(novas);
+      }
+      qc.invalidateQueries({ queryKey: [CHAVE_IAS_DA_LOJA] });
+      toast.success(`${IAS.find((i) => i.id === id)!.nome}: ${ligar ? 'ligada' : 'desligada'}.`);
+    } catch (e) {
+      toast.error(`Não consegui salvar: ${(e as Error).message}`);
+    } finally {
+      setSalvando(null);
+    }
+  };
+  return { loja, alternar, salvando };
+}
+
+/**
+ * Mensagens › Aniversário: a chave da IA fica junto do texto que a loja escreveu
+ * (é o mesmo envio; a IA só deixa mais pessoal). Plano sem IA: aparece trancada com "Premium".
+ */
+export function ChaveAniversarioIa({ settings, bloqueado }: { settings: StoreSettings | null; bloqueado: boolean }) {
+  const { loja, alternar, salvando } = useChavesIa(settings);
+  const { getRequiredPlan, getUpgradeLink } = usePlanFeatures();
+  const [verPlano, setVerPlano] = useState(false);
+  const ligada = iaLigada(loja, 'aniversario');
+  return (
+    <div className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+      {verPlano && (
+        <UpgradeModal feature="IA no aniversário" requiredPlan={getRequiredPlan('ia-atendimento')}
+          upgradeLink={getUpgradeLink('ia-atendimento')} onClose={() => setVerPlano(false)} />
+      )}
+      <Sparkles className={cn('mt-0.5 h-4 w-4 flex-shrink-0', bloqueado || !ligada ? 'text-neutral-500' : 'text-primary')} />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-neutral-200">Deixar mais pessoal com IA</p>
+        <p className="text-xs text-neutral-500">
+          {bloqueado || ligada
+            ? 'Usa este texto e só troca o jeito de falar (nome e veículo do cliente). Desconto e prazo ficam iguais ao seu texto.'
+            : 'Desligada: vai exatamente o texto acima para todos.'}
+        </p>
+      </div>
+      {bloqueado
+        ? <button type="button" onClick={() => setVerPlano(true)} className="flex flex-shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-medium text-neutral-400 hover:bg-white/20"><Lock className="h-3 w-3" /> Premium</button>
+        : <Chave ligada={ligada} disabled={salvando !== null} onClick={() => alternar('aniversario')} titulo={`${ligada ? 'Desligar' : 'Ligar'} a IA no aniversário`} />}
+    </div>
+  );
+}
+
 export function CentralIAs({ settings, bloqueado, onVerPlano, onAtendimentoMudou, extraAtendimento }: {
   settings: StoreSettings | null;
   /** Plano sem IA: tudo trancado, com o botão do plano */
@@ -37,14 +107,10 @@ export function CentralIAs({ settings, bloqueado, onVerPlano, onAtendimentoMudou
   /** Ensinar a IA + perfil da loja (ficam dentro do cartão do atendimento) */
   extraAtendimento?: ReactNode;
 }) {
-  const qc = useQueryClient();
   const storeId = settings?.id;
-  const [desligadas, setDesligadas] = useState<string[] | null>(null);
-  const [atendimento, setAtendimento] = useState<boolean | null>(null);
-  const [salvando, setSalvando] = useState<IaId | null>(null);
+  const { loja, alternar, salvando } = useChavesIa(settings, onAtendimentoMudou);
   // Plano e orçamento vêm da mesma linha de store_settings (a tela pede essas colunas)
   const plano = settings as (StoreSettings & { plan?: string | null; ai_monthly_budget_brl?: number | null; ai_budget_avulso_desde?: string | null }) | null;
-  const loja = { ia_desligadas: desligadas ?? settings?.ia_desligadas ?? [], ai_enabled: atendimento ?? settings?.ai_enabled ?? true };
 
   const { data: uso = [] } = useQuery({
     queryKey: ['ia-uso-do-mes', storeId],
@@ -64,31 +130,6 @@ export function CentralIAs({ settings, bloqueado, onVerPlano, onAtendimentoMudou
   const usoDa = (funcoes: string[]) => {
     const linhas = uso.filter((u) => funcoes.includes(u.function_name));
     return { usos: linhas.reduce((s, u) => s + Number(u.usos || 0), 0) };
-  };
-
-  const alternar = async (id: IaId) => {
-    if (!storeId || salvando) return;
-    const ligar = !iaLigada(loja, id);
-    setSalvando(id);
-    try {
-      if (id === 'atendimento') {
-        const { error } = await db.from('store_settings').update({ ai_enabled: ligar }).eq('id', storeId);
-        if (error) throw error;
-        setAtendimento(ligar);
-        onAtendimentoMudou(ligar);
-      } else {
-        const novas = ligar ? loja.ia_desligadas.filter((x) => x !== id) : [...new Set([...loja.ia_desligadas, id])];
-        const { error } = await db.from('store_settings').update({ ia_desligadas: novas }).eq('id', storeId);
-        if (error) throw error;
-        setDesligadas(novas);
-      }
-      qc.invalidateQueries({ queryKey: [CHAVE_IAS_DA_LOJA] });
-      toast.success(`${IAS.find((i) => i.id === id)!.nome}: ${ligar ? 'ligada' : 'desligada'}.`);
-    } catch (e) {
-      toast.error(`Não consegui salvar: ${(e as Error).message}`);
-    } finally {
-      setSalvando(null);
-    }
   };
 
   return (
@@ -122,7 +163,7 @@ export function CentralIAs({ settings, bloqueado, onVerPlano, onAtendimentoMudou
       {CATEGORIAS_IA.map((cat) => (
         <div key={cat} className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">{cat}</p>
-          {IAS.filter((ia) => ia.categoria === cat).map((ia) => {
+          {IAS.filter((ia) => ia.categoria === cat && ia.naCentral !== false).map((ia) => {
             const Icone = ICONE[ia.id];
             const ligada = iaLigada(loja, ia.id);
             const u = usoDa(ia.funcoes);

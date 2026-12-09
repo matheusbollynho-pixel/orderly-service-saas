@@ -18,6 +18,8 @@ export interface IaCatalogo {
   onde?: string
   /** Nomes em ai_usage_log que contam como uso desta IA */
   funcoes: string[]
+  /** false = não tem cartão na Central (a chave fica em outra tela). Padrão: aparece */
+  naCentral?: boolean
 }
 
 export const IAS: IaCatalogo[] = [
@@ -33,6 +35,8 @@ export const IAS: IaCatalogo[] = [
     desligada: 'A mensagem de aniversário vai com o texto da loja, igual para todos.',
     onde: 'Pós-venda',
     funcoes: ['send-birthday-messages'],
+    // A chave fica em Configurações › Mensagens › Aniversário, junto do texto (é o mesmo envio)
+    naCentral: false,
   },
   {
     id: 'financeiro', nome: 'Pergunte ao financeiro', categoria: 'Financeiro',

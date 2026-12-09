@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 import { Tags, ReceiptText } from 'lucide-react';
 import { ConfigFiscal } from '@/components/fiscal/ConfigFiscal';
-import { CentralIAs } from '@/components/config/CentralIAs';
+import { CentralIAs, ChaveAniversarioIa } from '@/components/config/CentralIAs';
 import { AVISO_LOJISTA_PADRAO, VARIAVEIS_AVISO_LOJISTA, montarAvisoLojista } from '../../supabase/functions/_shared/avisoLojista';
 import { toast } from 'sonner';
 import { TabelaJurosParcelas } from '@/components/cobranca/TabelaJurosParcelas';
@@ -811,6 +811,9 @@ export default function ConfigToolsPage() {
                   placeholder="Digite a mensagem..."
                   className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200 font-mono"
                 />
+
+                {/* Aniversário: a chave da IA fica junto do texto (é o mesmo envio; a IA só deixa mais pessoal) */}
+                {selectedMessage === 'whatsapp_birthday_template' && <ChaveAniversarioIa settings={settings} bloqueado={iaLocked} />}
 
                 <div className="border border-white/10 rounded p-3 bg-black/20">
                   <p className="text-xs text-neutral-500 mb-2 font-medium">Pré-visualização</p>
