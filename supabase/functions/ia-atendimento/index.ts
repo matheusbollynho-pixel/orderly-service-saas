@@ -72,7 +72,9 @@ const brlZap = (v: number) => `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}
 // ============================================================
 
 const ANTHROPIC_API_KEY = Deno.env.get('ANTHROPIC_API_KEY') || '';
-const CLAUDE_MODEL = 'claude-haiku-4-5-20251001';
+// Haiku 5.5 (08/12): no teste local seguiu as regras de não inventar melhor que o 4.5 e custa 1/10.
+// Pensa por padrão (adaptive) — o pensamento conta no max_tokens, por isso 4096.
+const CLAUDE_MODEL = 'claude-haiku-5-5';
 
 // ============================================================
 // TRADUÇÕES
@@ -760,7 +762,7 @@ async function chamarClaude(
       },
       body: JSON.stringify({
         model: CLAUDE_MODEL,
-        max_tokens: 1024,
+        max_tokens: 4096,
         // cache_control no bloco do system cacheia tools + system juntos
         // (render order: tools -> system -> messages). Evita reprocessar os
         // ~4k tokens de prompt fixo nas até 5 voltas do loop de tool_use e
@@ -895,7 +897,7 @@ ${perfil.instagram ? `- *Instagram:* ${perfil.instagram}\n` : ''}${perfil.site ?
 
 ## REGRAS DE PEÇAS
 ${store.tem_estoque ? `- Para pergunta sobre peça, preço ou disponibilidade: chame consultar_pecas com a descrição da peça e responda com o resultado real (nome, quantidade, preço). Se o produto vier com preco_sem_promocao, diga que está em promoção. Se vier com link_site, mande o link para o cliente ver e comprar pelo site. Nunca monte link você mesmo
-- Se consultar_pecas voltar resultado "parecidos": NÃO diga que tem o que ele pediu. Diga que não achou exatamente e pergunte "Você quis dizer:" listando *1 -* nome — preço (e o link_site, se tiver). Mostre só as opções que fazem sentido para o pedido (ex.: pediu pneu de trator, não ofereça pretinho de pneu); se nenhuma fizer sentido, trate como "nada"
+- Se consultar_pecas voltar resultado "parecidos": NÃO diga que tem o que ele pediu. Diga que não achou exatamente e pergunte "Você quis dizer:" listando *1 -* nome — preço (e o link_site, se tiver). Antes de sugerir, confira se cada produto é do MESMO TIPO do que o cliente pediu (pneu é pneu; aplicador/pretinho/produto PARA pneu não é pneu; tapete não é cera). Produto de outro tipo NÃO aparece na resposta. Se nenhum for do mesmo tipo, não ofereça nada: diga que não achou e chame encaminhar_pergunta_peca
 - Mesmo com resultado "encontrado", se o produto não for exatamente o que o cliente pediu (outro modelo, outra medida), mostre como opção e pergunte se serve — não diga que é o mesmo
 - Se consultar_pecas voltar "nada", tente consultar_historico_balcao — mas NUNCA diga "temos em estoque" para item encontrado só no histórico de balcão, apenas que já vendemos algo parecido antes
 - Se não encontrar em nenhuma fonte, chame encaminhar_pergunta_peca e diga que encaminhou para o setor responsável` : `- Para QUALQUER pergunta sobre peças, preços ou disponibilidade: chame encaminhar_pergunta_peca com o que o cliente quer e responda com a mensagem padrão abaixo
@@ -1588,8 +1590,11 @@ Deno.serve(async (req) => {
 
       // Se parou por end_turn, extrair texto da resposta
       if (stop_reason === 'end_turn') {
-        const textBlock = (content as { type: string; text?: string }[]).find((b) => b.type === 'text');
-        finalResponse = textBlock?.text || '';
+        // Junta todos os blocos de texto (o modelo pode devolver mais de um; blocos de pensamento ficam de fora)
+        finalResponse = (content as { type: string; text?: string }[])
+          .filter((b) => b.type === 'text' && b.text)
+          .map((b) => b.text!.trim())
+          .join('\n\n');
         break;
       }
 
