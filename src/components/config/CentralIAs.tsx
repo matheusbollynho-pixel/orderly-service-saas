@@ -1,5 +1,6 @@
 // Configurações › IAs: todas as IAs da loja num lugar só, por categoria.
 // Cada uma com o que faz, liga/desliga (salva na hora) e quanto foi usada no mês.
+// O gasto aparece só em % do limite: o lojista não precisa saber quanto em reais vem no plano.
 // Loja sem o plano com IA vê a mesma lista trancada, com o botão do plano (vitrine).
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +16,6 @@ import { PLAN_BUDGET_BRL, USD_TO_BRL } from '../../../supabase/functions/_shared
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
-const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const ICONE: Record<IaId, typeof Bot> = { atendimento: Bot, aniversario: Cake, financeiro: ChartColumn, produto: Package, cotacao: ReceiptText };
 
 function Chave({ ligada, onClick, disabled, titulo }: { ligada: boolean; onClick: () => void; disabled?: boolean; titulo: string }) {
@@ -60,9 +60,10 @@ export function CentralIAs({ settings, bloqueado, onVerPlano, onAtendimentoMudou
   const semLimite = orcamento === Infinity;
   const avulso = !!plano?.ai_budget_avulso_desde && plano?.ai_monthly_budget_brl != null;
   const pct = semLimite || !orcamento ? 0 : Math.min(100, (gastoTotal / orcamento) * 100);
+  const pctTxt = pct === 0 ? '0%' : pct < 1 ? 'menos de 1%' : `${Math.floor(pct)}%`;
   const usoDa = (funcoes: string[]) => {
     const linhas = uso.filter((u) => funcoes.includes(u.function_name));
-    return { usos: linhas.reduce((s, u) => s + Number(u.usos || 0), 0), custo: linhas.reduce((s, u) => s + Number(u.custo_usd || 0), 0) * USD_TO_BRL };
+    return { usos: linhas.reduce((s, u) => s + Number(u.usos || 0), 0) };
   };
 
   const alternar = async (id: IaId) => {
@@ -104,9 +105,9 @@ export function CentralIAs({ settings, bloqueado, onVerPlano, onAtendimentoMudou
       ) : (
         <div className="space-y-2 rounded-lg border border-white/10 bg-black/20 p-3">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-sm font-medium text-neutral-200">Gasto de IA {avulso ? 'do saldo' : 'neste mês'}</p>
+            <p className="text-sm font-medium text-neutral-200">Uso de IA {avulso ? 'do saldo' : 'neste mês'}</p>
             <p className="text-sm tabular-nums text-neutral-200">
-              {brl(gastoTotal)}{semLimite ? <span className="text-neutral-500"> · sem limite</span> : <span className="text-neutral-500"> de {brl(orcamento)}</span>}
+              {semLimite ? <span className="text-neutral-500">sem limite</span> : <>{pctTxt} <span className="text-neutral-500">do limite</span></>}
             </p>
           </div>
           {!semLimite && (
@@ -135,7 +136,7 @@ export function CentralIAs({ settings, bloqueado, onVerPlano, onAtendimentoMudou
                     {!bloqueado && (
                       <p className="mt-1 text-[11px] text-neutral-500">
                         {ligada
-                          ? <>{u.usos > 0 ? `${u.usos} ${u.usos === 1 ? 'uso' : 'usos'} ${avulso ? 'no saldo' : 'este mês'} · ${brl(u.custo)}` : `Sem uso ${avulso ? 'no saldo' : 'este mês'}`}{ia.onde ? ` · fica em ${ia.onde}` : ''}</>
+                          ? <>{u.usos > 0 ? `${u.usos} ${u.usos === 1 ? 'uso' : 'usos'} ${avulso ? 'no saldo' : 'este mês'}` : `Sem uso ${avulso ? 'no saldo' : 'este mês'}`}{ia.onde ? ` · fica em ${ia.onde}` : ''}</>
                           : <span className="text-amber-500/90">Desligada. {ia.desligada}</span>}
                       </p>
                     )}
