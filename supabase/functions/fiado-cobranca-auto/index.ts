@@ -3,12 +3,12 @@
  * Cron diário que:
  * 1. Envia cobranças para fiados onde next_reminder_at <= agora
  * 2. Inicia o agendamento para fiados recém-vencidos (sem next_reminder_at)
- * 3. Chama a IA (Claude) para decidir a próxima data de cobrança
+ * 3. Calcula a próxima data de cobrança pela regra fixa (_shared/fiadoAgenda.ts — antes era IA)
  * 4. Calcula juros compostos mensais
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { sendWhatsAppText, normalizeBrPhone } from '../_shared/whatsapp.ts'
-import { logAiUsage, checkAiBudget } from '../_shared/aiUsage.ts'
+import { proximaCobranca } from '../_shared/fiadoAgenda.ts'
 
 const sb = createClient(
   Deno.env.get('SUPABASE_URL')!,
@@ -44,70 +44,6 @@ function levelFromDays(days: number): number {
   return 4
 }
 
-function daysFromNow(n: number): string {
-  const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().split('T')[0]
-}
-
-async function askClaudeForNextDate(fiado: Record<string, unknown>, balance: number, daysOverdue: number): Promise<{ nextDate: string; nextLevel: number; reason: string }> {
-  const apiKey = Deno.env.get('ANTHROPIC_API_KEY') || ''
-  if (!apiKey) throw new Error('ANTHROPIC_API_KEY não configurada')
-
-  const lastLevel = (fiado.last_reminder_level as number) || 0
-  const paymentsCount = ((fiado.fiado_payments as unknown[]) || []).length
-  const lastPaymentDate = paymentsCount > 0
-    ? ((fiado.fiado_payments as { paid_at: string }[]).sort((a, b) => b.paid_at.localeCompare(a.paid_at))[0].paid_at || '').split('T')[0]
-    : null
-
-  const today = new Date().toISOString().split('T')[0]
-
-  const prompt = `Você é um sistema de cobrança de uma oficina de motos. Decida QUANDO enviar a próxima cobrança.
-
-DADOS:
-- Dias em atraso: ${daysOverdue}
-- Saldo devedor: R$ ${balance.toFixed(2)}
-- Último nível enviado: ${lastLevel}/4
-- Pagamentos parciais: ${paymentsCount}
-- Último pagamento: ${lastPaymentDate || 'nenhum'}
-- Data atual: ${today}
-
-REGRAS:
-- Pagamento parcial recente (≤5 dias): aguardar 7 dias
-- Nível 1: próxima em 3 dias | Nível 2: 4 dias | Nível 3: 5 dias | Nível 4: 14 dias
-- Nunca domingo (dia 0)
-
-Responda APENAS JSON: {"next_date":"YYYY-MM-DD","next_level":1,"reason":"frase curta"}`
-
-  const storeId = fiado.store_id as string | undefined
-  const budget = await checkAiBudget(sb, storeId)
-  if (!budget.allowed) {
-    console.log(`⏭️ Loja ${storeId} sem orçamento de IA este mês — usando regra padrão pra próxima cobrança`)
-    return { nextDate: daysFromNow(3), nextLevel: Math.min(lastLevel + 1, 4), reason: 'Orçamento de IA do mês esgotado — regra padrão aplicada' }
-  }
-
-  const model = 'claude-haiku-4-5-20251001'
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model, max_tokens: 200, messages: [{ role: 'user', content: prompt }] }),
-  })
-
-  const data = await res.json()
-
-  await logAiUsage(sb, storeId, 'fiado-cobranca-auto', {
-    model,
-    inputTokens: data.usage?.input_tokens ?? 0,
-    outputTokens: data.usage?.output_tokens ?? 0,
-  })
-  const text = data.content?.[0]?.text || ''
-  const match = text.match(/\{[\s\S]*?\}/)
-  if (!match) throw new Error('Claude retornou formato inválido')
-
-  const parsed = JSON.parse(match[0])
-  const nextDate = /^\d{4}-\d{2}-\d{2}$/.test(parsed.next_date) ? parsed.next_date : daysFromNow(3)
-  const nextLevel = Math.min(Math.max(Number(parsed.next_level) || lastLevel + 1, 1), 4)
-  return { nextDate, nextLevel, reason: parsed.reason || '' }
-}
-
 async function processarFiados(): Promise<void> {
   const now = new Date().toISOString()
   const today = now.split('T')[0]
@@ -122,7 +58,7 @@ async function processarFiados(): Promise<void> {
   // Fiados que a IA agendou para agora
   const { data: agendados } = await sb
     .from('fiados')
-    .select('*')
+    .select('*, fiado_payments(paid_at)')
     .neq('status', 'pago')
     .not('next_reminder_at', 'is', null)
     .lte('next_reminder_at', now)
@@ -131,7 +67,7 @@ async function processarFiados(): Promise<void> {
   // Fiados recém-vencidos sem agendamento ainda
   const { data: novos } = await sb
     .from('fiados')
-    .select('*')
+    .select('*, fiado_payments(paid_at)')
     .neq('status', 'pago')
     .is('next_reminder_at', null)
     .lte('due_date', today)
@@ -250,24 +186,21 @@ async function processarFiados(): Promise<void> {
         await sb.from('fiados').update({ last_reminder_level: level, last_reminder_at: now }).eq('id', fiado.id)
       }
 
-      // IA decide próxima data
-      try {
-        const { nextDate, nextLevel, reason } = await askClaudeForNextDate(fiado, balance, daysOverdue)
-        const scheduled = new Date(nextDate + 'T08:00:00Z')
-        if (scheduled.getDay() === 0) scheduled.setDate(scheduled.getDate() + 1) // evita domingo
-
-        await sb.from('fiados').update({
-          next_reminder_at: scheduled.toISOString(),
-          updated_at: now,
-        }).eq('id', fiado.id)
-
-        console.log(`📅 IA agendou próxima para ${scheduled.toISOString().split('T')[0]} (nível ${nextLevel}): ${reason}`)
-      } catch (aiErr) {
-        // Fallback: 3 dias
-        const fallback = new Date(); fallback.setDate(fallback.getDate() + 3)
-        await sb.from('fiados').update({ next_reminder_at: fallback.toISOString() }).eq('id', fiado.id)
-        console.warn(`⚠️ IA falhou para ${fiado.client_name}, usando fallback 3 dias:`, aiErr)
-      }
+      // Próxima data pela regra fixa (conta feita no código, não pela IA)
+      const pagamentos = ((fiado.fiado_payments as { paid_at: string }[]) || [])
+      const ultimoPagamento = pagamentos.length
+        ? [...pagamentos].sort((a, b) => b.paid_at.localeCompare(a.paid_at))[0].paid_at
+        : null
+      const prox = proximaCobranca({
+        nivelEnviado: statusEnvio === 'sent' ? level : ((fiado.last_reminder_level as number) || 0),
+        diasAtraso: daysOverdue,
+        ultimoPagamento,
+      })
+      await sb.from('fiados').update({
+        next_reminder_at: prox.quando,
+        updated_at: now,
+      }).eq('id', fiado.id)
+      console.log(`📅 Próxima cobrança de ${fiado.client_name} para ${prox.data}: ${prox.motivo}`)
 
     } catch (err) {
       console.error(`❌ Erro processando fiado ${fiado.id}:`, err)

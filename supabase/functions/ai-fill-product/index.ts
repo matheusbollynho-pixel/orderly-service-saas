@@ -8,6 +8,8 @@ const CORS_HEADERS = {
   'Content-Type': 'application/json',
 }
 
+const AI_MODEL = 'claude-haiku-5-5'
+
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: CORS_HEADERS })
 }
@@ -55,44 +57,56 @@ Deno.serve(async (req) => {
     return json({ error: `Limite de IA do plano atingido este mês (R$ ${budget.spentBrl.toFixed(2)} de R$ ${budget.budgetBrl.toFixed(2)}).` }, 402)
   }
 
-  const prompt = `Você é um assistente especializado em peças de moto para oficinas brasileiras. Com base na descrição abaixo, preencha os campos do produto em JSON.
+  // Contexto real da loja (nada fixo de "oficina de motos"): tipo de veículo, ramo e categorias que ela já usa
+  let lojaInfo = ''
+  let categoriasLoja: string[] = []
+  if (storeId) {
+    const { data: loja } = await supabaseAdmin.from('store_settings').select('vehicle_type, ia_ramo').eq('id', storeId).maybeSingle()
+    const atende = ({ moto: 'motos', carro: 'carros', ambos: 'carros e motos' } as Record<string, string>)[loja?.vehicle_type ?? ''] ?? ''
+    lojaInfo = [loja?.ia_ramo ? `Ramo da loja: ${loja.ia_ramo}` : '', atende ? `Atende: ${atende}` : ''].filter(Boolean).join('\n')
+    const { data: cats } = await supabaseAdmin.from('inventory_products').select('category').eq('store_id', storeId).not('category', 'is', null).limit(1000)
+    categoriasLoja = [...new Set((cats || []).map((c: { category: string }) => (c.category || '').trim()).filter(Boolean))].slice(0, 40)
+  }
 
-Descrição: "${description}"
+  const prompt = `Você ajuda a cadastrar produtos no estoque de uma loja brasileira (peças, acessórios e produtos automotivos).
+${lojaInfo ? lojaInfo + '\n' : ''}
+Descrição digitada pelo lojista: "${description}"
 
-Retorne APENAS um JSON válido (sem markdown, sem explicação) com os campos que conseguir inferir:
+REGRA PRINCIPAL: NÃO INVENTE. Preencha um campo só se a informação estiver na descrição ou for dedução direta e certa dela.
+Na dúvida, null. O lojista confere tudo antes de salvar; um campo vazio é melhor que um dado errado.
+
+Retorne APENAS um JSON válido (sem markdown, sem explicação) com estes campos:
 {
-  "name": "nome padronizado e completo da peça (ex: 'Pastilha de Freio Dianteira - Honda CG 160')",
-  "category": "categoria principal: freio | motor | suspensão | elétrica | transmissão | carroceria | lubrificação | filtro | arrefecimento | escapamento | pneu | outro",
-  "subcategory": "subcategoria específica (ex: pastilha, disco, vela, filtro de ar, corrente, relé, etc)",
-  "classification": "classificação geral (ex: peça de desgaste, peça estrutural, fluido, etc)",
-  "brand": "marca da peça/fabricante se mencionado",
-  "supplier": "fornecedor/distribuidor (ex: NGK do Brasil, Bosch Brasil, Brembo — se marca OEM conhecida, senão null)",
-  "part_type": "original | paralela | usada | remanufaturada | outro | null",
-  "moto_brand": "marca da moto (Honda, Yamaha, Suzuki, Kawasaki, Dafra, Shineray, etc)",
-  "moto_model": "modelo da moto (ex: CG 160, Factor 150, Fazer 250, Titan 150, Bros 160)",
-  "moto_year": "ano ou faixa de anos (ex: 2016-2024)",
-  "moto_displacement": "cilindrada em cc (ex: 160cc) — infira pelo modelo se souber",
-  "moto_version": "versão se houver (ex: ESDI, Start, Fan, Sport)",
-  "compatibility": "outras motos compativeis que você conhece (ex: compativel com CG 125, CG 150 e CG 160 de 2009 em diante)",
-  "dimensions": "dimensões se souber para o modelo informado (ex: pastilha dianteira CG = 34x43mm)",
-  "color": "cor se mencionada",
-  "material": "material técnico: pastilha = cerâmico ou semi-metálico; vela padrão = níquel; vela iridium = iridium; filtro = papel filtrante; corrente = aço; cabo = aço revestido; pneu = borracha; etc",
-  "side": "direito | esquerdo | dianteiro | traseiro | ambos | nao_aplicavel | null",
-  "unit": "un | par | jogo | kit | m | l — par para pastilhas e lonas; l para óleos e fluidos; m para cabos por metro; jogo/kit para conjuntos",
-  "notes": "observação técnica útil: intervalo de troca recomendado, cuidados de instalação, compatibilidade especial"
+  "name": "nome limpo e padronizado, só com o que está na descrição (ex: 'Pastilha de Freio Dianteira - Honda CG 160')",
+  "category": "categoria geral do produto${categoriasLoja.length ? ' — prefira uma destas, que a loja já usa: ' + categoriasLoja.join(', ') : ' (ex: freio, motor, suspensão, elétrica, filtro, lubrificação, pneu, acessório, limpeza)'}",
+  "subcategory": "tipo do produto (ex: pastilha, vela, filtro de ar, tapete, shampoo) — se der para saber pelo nome",
+  "brand": "marca do produto, SÓ se escrita na descrição",
+  "part_type": "original | paralela | usada | remanufaturada | null — veja a regra abaixo",
+  "moto_brand": "marca do veículo, SÓ se escrita na descrição ou dedução certa do modelo (CG → Honda, Fazer → Yamaha)",
+  "moto_model": "modelo do veículo, SÓ se escrito na descrição",
+  "moto_year": "ano ou faixa, SÓ se escrito na descrição",
+  "moto_displacement": "cilindrada, SÓ se escrita ou se o modelo está nesta lista: CG 125 = 125cc; CG 150/Titan 150/Fan 150/Factor 150 = 150cc; CG 160/Titan 160/Fan 160/Bros 160 = 162cc; Fazer 250/Lander 250 = 249cc; CB 300/XRE 300 = 300cc",
+  "moto_version": "versão (ex: ESDI, Start, Fan), SÓ se escrita",
+  "compatibility": "compatibilidade, SÓ se escrita na descrição",
+  "dimensions": "medidas, SÓ se escritas na descrição (pneu: no formato 90/90-18)",
+  "color": "cor, SÓ se escrita",
+  "material": "material, SÓ se escrito na descrição",
+  "side": "dianteiro | traseiro | direito | esquerdo | ambos | null — SÓ se escrito",
+  "unit": "un | par | jogo | kit | m | l — pelo tipo do produto (par para pastilhas/lonas; l para óleo/fluido vendido por litro; jogo/kit para conjunto); na dúvida, un",
+  "notes": "null, a não ser que a descrição traga uma observação técnica — nesse caso copie ela"
 }
 
-Regras:
-- Use null apenas para campos que realmente não conseguir inferir — tente preencher o máximo possível
-- NÃO invente manufacturer_part_number nem preços
-- name: gere sempre um nome limpo e padronizado mesmo que a descrição seja informal
-- part_type: para MOTOS especificamente — NGK e Denso são OEM de velas (Honda, Yamaha, Suzuki, Kawasaki usam NGK/Denso de fábrica). Bosch é OEM de vela para CARROS, não para motos — se for vela Bosch para moto = "paralela". Brembo, EBC são OEM de freio. Mahle, Mann, Fram são OEM de filtro. Motul, Castrol, Shell, Mobil são OEM de óleo. DID (Daido) e RK são OEM de corrente e kit de transmissão para motos (Honda, Yamaha, Suzuki, Kawasaki usam DID/RK de fábrica) → "original". Yamaha, Honda, Suzuki, Kawasaki (peças genuínas com nome da montadora) → "original". Palavras "paralela", "genérica", "universal", "similar", "compatível" → "paralela". "Usada", "seminova" → "usada". Sem informação → null
-- supplier: se a marca é OEM conhecida, preencha com o nome do distribuidor oficial no Brasil
-- moto_displacement: CG 125 = 125cc, CG 150/Titan 150/Factor 150 = 150cc, CG 160/Titan 160/Bros 160 = 162cc, Fazer 250/Hornet 250 = 249cc, CB 300 = 300cc, XRE 300 = 300cc, Lander 250 = 249cc
-- compatibility: use seu conhecimento técnico de intercambialidade de peças entre modelos
-- material: use terminologia técnica do setor automotivo
-- Pneus: category = "pneu"; subcategory = "pneu dianteiro" ou "pneu traseiro"; dimensions = medida do pneu no formato padrão (ex: 80/100-14, 90/90-18, 2.75-18, 3.00-18); notes deve informar se é com câmara (convencional) ou tubeless, e o perfil (rodoviário, trilha, misto); unit = "un"; material = borracha. Marcas de pneu comuns no Brasil: Pirelli, Michelin, Metzeler, Titan, Maggion, Levorin, Rinaldi, Bridgestone, Continental
-- Retorne SOMENTE o JSON, nada mais`
+Regra do part_type (só use se a marca ESTIVER na descrição):
+- palavras "original" ou "genuína", ou peça com marca da montadora (Honda, Yamaha, Suzuki...) → "original"
+- "paralela", "genérica", "similar", "compatível", "universal" → "paralela"
+- "usada", "seminova" → "usada"; "remanufaturada", "recondicionada" → "remanufaturada"
+- sem essas palavras → null (não deduza só pela marca)
+
+NUNCA preencha: preço, custo, código do fabricante, fornecedor, NCM, CEST, intervalo de troca.
+Retorne SOMENTE o JSON.`
+
+  const CAMPOS = ['name', 'category', 'subcategory', 'brand', 'part_type', 'moto_brand', 'moto_model', 'moto_year',
+    'moto_displacement', 'moto_version', 'compatibility', 'dimensions', 'color', 'material', 'side', 'unit', 'notes']
 
   try {
     const response = await fetch('https://api.anthropic.com/v1/messages', {
@@ -103,8 +117,9 @@ Regras:
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 1024,
+        model: AI_MODEL,
+        // Haiku 5.5 pensa por padrão; o pensamento conta no max_tokens
+        max_tokens: 4096,
         messages: [{ role: 'user', content: prompt }],
       }),
     })
@@ -118,17 +133,25 @@ Regras:
     const result = await response.json()
 
     await logAiUsage(supabaseAdmin, storeId, 'ai-fill-product', {
-      model: 'claude-haiku-4-5-20251001',
+      model: AI_MODEL,
       inputTokens: result.usage?.input_tokens ?? 0,
       outputTokens: result.usage?.output_tokens ?? 0,
     })
 
-    const text = result.content?.[0]?.text ?? ''
+    // Junta os blocos de texto (com o Haiku 5.5 o primeiro bloco pode ser o pensamento)
+    const text = ((result.content || []) as { type: string; text?: string }[])
+      .filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n')
 
     let fields: Record<string, unknown>
     try {
       const clean = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim()
-      fields = JSON.parse(clean)
+      const bruto = JSON.parse(clean.slice(clean.indexOf('{'), clean.lastIndexOf('}') + 1))
+      // Só os campos combinados; descarta vazio e "null" escrito como texto
+      fields = {}
+      for (const k of CAMPOS) {
+        const v = bruto?.[k]
+        if (typeof v === 'string' && v.trim() && !/^(null|n\/a|-)$/i.test(v.trim())) fields[k] = v.trim()
+      }
     } catch {
       console.error('Falha ao parsear JSON da IA:', text)
       return json({ error: 'IA retornou formato inválido', raw: text }, 502)

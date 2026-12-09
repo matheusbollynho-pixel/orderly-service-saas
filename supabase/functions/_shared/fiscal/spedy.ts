@@ -227,7 +227,9 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
   const payments = pags.length && Math.abs(soma - totalNota) < 0.01
     ? pags.map((p) => ({ method: formaSpedy(p.forma), amount: r2(p.valor) }))
     : [{ method: formaSpedy(pags[0]?.forma ?? v.pagamentos[0]?.forma ?? 'dinheiro'), amount: totalNota }]
-  const cpf = (v.cpf || '').replace(/\D/g, '')
+  // 000.000.000-00 (todos os dígitos iguais) = cliente sem documento: NFC-e sai como consumidor não identificado
+  const cpfBruto = (v.cpf || '').replace(/\D/g, '')
+  const cpf = /^(\d)\1+$/.test(cpfBruto) ? '' : cpfBruto
   return {
     integrationId: v.idIntegracao,
     ...(v.emitidaEm ? { issuedOn: v.emitidaEm } : {}),

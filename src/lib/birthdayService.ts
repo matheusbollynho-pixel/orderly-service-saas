@@ -1,20 +1,30 @@
 import { supabase } from '@/integrations/supabase/client';
 import { sendWhatsAppText } from './whatsappService';
 
-const BIRTHDAY_MESSAGE = `🎉 *Feliz aniversário!* 🎂🥳
+/**
+ * Mensagem de aniversário = texto da loja (Configurações › Mensagens) com {{nome}} e {{empresa}} trocados.
+ * O desconto e a validade gravados saem do PRÓPRIO texto ("10% de desconto", "Válido por 7 dias"),
+ * para nunca mandar um número e gravar outro. Mesma regra da função send-birthday-messages.
+ */
+export function montarMensagemAniversario(template: string, nome: string, empresa: string): string {
+  const primeiro = (nome || '').trim().split(/s+/)[0] || '';
+  return template
+    .replace(/s*{{nome}}/g, primeiro ? `, ${primeiro}` : '')
+    .replace(/{{empresa}}/g, empresa);
+}
 
-A equipe da *SpeedSeek OS* deseja muitas conquistas e bons quilômetros pela frente! 🏍️💨
+/** Primeiro "N%" do texto (ex.: "10% de desconto" → 10). null se o texto não oferece desconto. */
+export function descontoDoTexto(texto: string): number | null {
+  const m = texto.match(/(d{1,2}(?:[.,]d+)?)s*%/);
+  return m ? Number(m[1].replace(',', '.')) : null;
+}
 
-Pra comemorar, você ganhou:
-🎁 *15% de desconto* em serviços da oficina ou peças à vista.
-
-⏰ Válido por 7 dias.
-É só apresentar esta mensagem 😉
-
-SpeedSeek OS — cuidando da sua moto como você merece!`;
-
-const REMINDER_MESSAGE = `⏰ Seu desconto de aniversário da *SpeedSeek OS* vence em 2 dias!
-Aproveite seus *15% OFF* 😉🏍️`;
+/** "Válido por N dias" → N (padrão 7) */
+export function validadeDoTexto(texto: string): number {
+  const m = texto.match(/(d{1,3})s*dias?/i);
+  const n = m ? Number(m[1]) : 7;
+  return n >= 1 && n <= 90 ? n : 7;
+}
 
 export interface ClientWithBirthday {
   id: string;
@@ -97,20 +107,24 @@ export async function getUpcomingBirthdays(): Promise<ClientWithBirthday[]> {
  */
 export async function createBirthdayDiscount(
   serviceOrderId: string,
-  discountPercentage: number = 15
+  storeId: string,
+  discountPercentage: number,
+  validadeDias: number
 ): Promise<boolean> {
   try {
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000); // 7 days
+    const expiresAt = new Date(now.getTime() + validadeDias * 24 * 60 * 60 * 1000);
 
     const { error } = await supabase
       .from('birthday_discounts')
       .insert({
+        store_id: storeId,
         service_order_id: serviceOrderId,
         discount_percentage: discountPercentage,
         starts_at: now.toISOString(),
         expires_at: expiresAt.toISOString(),
         is_active: true,
+        message_sent_at: now.toISOString(),
       });
 
     // Ignorar erro se tabela não existir (será criada na migração)
@@ -128,22 +142,11 @@ export async function createBirthdayDiscount(
  */
 export async function sendBirthdayMessage(
   phone: string,
-  clientName: string
+  clientName: string,
+  loja: { template: string; empresa: string }
 ): Promise<boolean> {
   try {
-    const customMessage = `🎉 *Feliz aniversário, ${clientName}!* 🎂🥳
-
-A equipe da *SpeedSeek OS* deseja muitas conquistas e bons quilômetros pela frente! 🏍️💨
-
-Pra comemorar, você ganhou:
-🎁 *15% de desconto* em serviços da oficina ou peças à vista.
-
-⏰ Válido por 7 dias.
-É só apresentar esta mensagem 😉
-
-SpeedSeek OS — cuidando da sua moto como você merece!`;
-
-    await sendWhatsAppText({ phone, text: customMessage });
+    await sendWhatsAppText({ phone, text: montarMensagemAniversario(loja.template, clientName, loja.empresa) });
     return true;
   } catch (error) {
     console.error('❌ Erro ao enviar mensagem de aniversário:', error);
@@ -152,16 +155,20 @@ SpeedSeek OS — cuidando da sua moto como você merece!`;
 }
 
 /**
- * Send reminder to client about expiring discount
+ * Lembrete de desconto perto de vencer — usa o % e a data do desconto gravado e o nome da loja
  */
 export async function sendReminderMessage(
   phone: string,
-  clientName: string
+  clientName: string,
+  info: { empresa: string; percentual: number; expiraEm: string }
 ): Promise<boolean> {
   try {
-    const reminderMsg = `⏰ Seu desconto de aniversário da *SpeedSeek OS* vence em 2 dias!
-Aproveite seus *15% OFF* 😉🏍️`;
-
+    const dias = Math.max(0, Math.ceil((new Date(info.expiraEm).getTime() - Date.now()) / (24 * 60 * 60 * 1000)));
+    const quando = dias === 0 ? 'vence hoje' : dias === 1 ? 'vence amanhã' : `vence em ${dias} dias`;
+    const primeiro = (clientName || '').trim().split(/s+/)[0];
+    const pct = String(info.percentual).replace('.', ',');
+    const reminderMsg = `⏰ ${primeiro ? primeiro + ', s' : 'S'}eu desconto de aniversário da *${info.empresa}* ${quando}!
+Aproveite seus *${pct}% OFF* 😉`;
     await sendWhatsAppText({ phone, text: reminderMsg });
     return true;
   } catch (error) {

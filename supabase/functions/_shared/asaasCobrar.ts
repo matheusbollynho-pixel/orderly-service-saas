@@ -22,7 +22,8 @@ const digitos = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '')
 
 /** Cliente na conta Asaas (cada conta tem os seus clientes): por CPF, depois pela referência, senão cria. */
 export async function clienteAsaas(apiKey: string, name: string, phone: string, cpf: string | null, externalRef: string) {
-  const cpfClean = digitos(cpf)
+  // 000.000.000-00 (ou qualquer número com todos os dígitos iguais) = cliente sem documento na OS: não vai para o Asaas
+  const cpfClean = /^(\d)\1+$/.test(digitos(cpf)) ? '' : digitos(cpf)
   const phoneClean = digitos(phone)
   if (cpfClean.length === 11 || cpfClean.length === 14) {
     const found = await asaasRequest(apiKey, 'GET', `/customers?cpfCnpj=${cpfClean}&limit=1`).catch(() => null)

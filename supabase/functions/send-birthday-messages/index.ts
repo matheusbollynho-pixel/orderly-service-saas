@@ -8,48 +8,73 @@ const supabase = createClient(
 )
 const ANTHROPIC_API_KEY = Deno.env.get('ANTHROPIC_API_KEY') || ''
 
+const AI_MODEL = 'claude-haiku-5-5'
+
+/** Texto da loja com {{nome}} e {{empresa}} trocados (mesma regra de src/lib/birthdayService.ts) */
+function montarMensagem(template: string, nome: string, empresa: string): string {
+  const primeiro = (nome || '').trim().split(/\s+/)[0] || ''
+  return template
+    .replace(/\s*\{\{nome\}\}/g, primeiro ? `, ${primeiro}` : '')
+    .replace(/\{\{empresa\}\}/g, empresa)
+}
+
+/** Primeiro "N%" do texto da loja. null = a mensagem não oferece desconto (não grava desconto). */
+function descontoDoTexto(texto: string): number | null {
+  const m = texto.match(/(\d{1,2}(?:[.,]\d+)?)\s*%/)
+  return m ? Number(m[1].replace(',', '.')) : null
+}
+
+/** "Válido por N dias" → N (padrão 7) */
+function validadeDoTexto(texto: string): number {
+  const m = texto.match(/(\d{1,3})\s*dias?/i)
+  const n = m ? Number(m[1]) : 7
+  return n >= 1 && n <= 90 ? n : 7
+}
+
+const numerosDe = (t: string): string[] => [...(t.match(/\d+(?:[.,]\d+)?/g) || [])]
+
+/**
+ * A IA só deixa a mensagem mais pessoal. Trava no código: todo número da mensagem da loja tem que
+ * continuar lá, e a IA não pode trazer número novo (desconto, prazo, preço) que não veio dos dados.
+ * Se quebrar a trava, vai a mensagem da loja sem mudança.
+ */
+function iaRespeitouNumeros(base: string, contexto: string, saida: string): boolean {
+  const saidaNums = numerosDe(saida)
+  const permitidos = new Set([...numerosDe(base), ...numerosDe(contexto)])
+  return numerosDe(base).every((n) => saidaNums.includes(n)) && saidaNums.every((n) => permitidos.has(n))
+}
+
 async function personalizarMensagem(
   storeId: string,
-  template: string,
+  base: string,
   companyName: string,
-  clientName: string,
-  apelido: string,
-  motos: string[],
-  ultimoServico: string | null
+  nomeCliente: string,
+  veiculos: string[],
 ): Promise<string> {
-  if (!ANTHROPIC_API_KEY) {
-    return template
-      .replace(/\{\{nome\}\}/g, apelido ? `, ${apelido}` : '')
-      .replace(/\{\{empresa\}\}/g, companyName)
-  }
+  if (!ANTHROPIC_API_KEY) return base
 
   const budget = await checkAiBudget(supabase, storeId)
   if (!budget.allowed) {
-    console.log(`⏭️ Loja ${storeId} sem orçamento de IA — usando template padrão pro aniversário`)
-    return template
-      .replace(/\{\{nome\}\}/g, apelido ? `, ${apelido}` : '')
-      .replace(/\{\{empresa\}\}/g, companyName)
+    console.log(`⏭️ Loja ${storeId} sem orçamento de IA — usando a mensagem da loja sem personalizar`)
+    return base
   }
 
-  const motoInfo = motos.length > 0 ? motos.join(', ') : null
-  const contexto = [
-    motoInfo ? `Moto(s) do cliente: ${motoInfo}` : null,
-    ultimoServico ? `Último serviço realizado: ${ultimoServico}` : null,
-  ].filter(Boolean).join('\n')
+  const contexto = veiculos.length > 0 ? `Veículo(s) do cliente cadastrado(s) na loja: ${veiculos.join(', ')}` : ''
 
-  const prompt = `Você é um assistente de uma oficina de motos chamada ${companyName}.
-Personalize a mensagem de aniversário abaixo para o cliente ${apelido || clientName}.
+  const prompt = `Você escreve mensagens de WhatsApp em nome da loja ${companyName}.
+Deixe a mensagem de aniversário abaixo um pouco mais pessoal para o cliente ${nomeCliente.split(' ')[0]}.
 
-TEMPLATE BASE (mantenha a estrutura e o desconto de 15%):
-${template.replace(/\{\{nome\}\}/g, `, ${apelido || clientName.split(' ')[0]}`).replace(/\{\{empresa\}\}/g, companyName)}
+MENSAGEM DA LOJA:
+${base}
 
-INFORMAÇÕES DO CLIENTE:
-${contexto || 'Sem histórico disponível'}
+DADOS DO CLIENTE:
+${contexto || 'nenhum'}
 
 REGRAS:
-- Mantenha o desconto de 15% e validade de 7 dias
+- Mantenha EXATAMENTE o desconto, o prazo, as condições e todos os números da mensagem da loja
+- NÃO acrescente desconto, brinde, prazo, preço, serviço ou qualquer informação que não esteja na mensagem ou nos dados acima
+- Só cite o veículo se ele estiver em DADOS DO CLIENTE
 - Use formatação WhatsApp (*negrito*) — NUNCA **duplo asterisco**
-- Seja caloroso e pessoal, mencione a moto ou último serviço se disponível
 - Máximo 10 linhas
 - Retorne APENAS a mensagem final, sem explicações`
 
@@ -61,27 +86,34 @@ REGRAS:
         'x-api-key': ANTHROPIC_API_KEY,
         'anthropic-version': '2023-06-01',
       },
+      // Haiku 5.5 pensa por padrão; o pensamento conta no max_tokens
       body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 400,
+        model: AI_MODEL,
+        max_tokens: 2048,
         messages: [{ role: 'user', content: prompt }],
       }),
     })
     if (!res.ok) throw new Error(`Claude API error: ${res.status}`)
     const data = await res.json()
     await logAiUsage(supabase, storeId, 'send-birthday-messages', {
-      model: 'claude-haiku-4-5-20251001',
+      model: AI_MODEL,
       inputTokens: data.usage?.input_tokens ?? 0,
       outputTokens: data.usage?.output_tokens ?? 0,
     })
-    return data.content?.[0]?.text || template
-      .replace(/\{\{nome\}\}/g, `, ${apelido}`)
-      .replace(/\{\{empresa\}\}/g, companyName)
+    const saida = ((data.content || []) as { type: string; text?: string }[])
+      .filter((b) => b.type === 'text' && b.text)
+      .map((b) => b.text!.trim())
+      .join('\n\n')
+      .replace(/\*\*/g, '*')
+    if (!saida) return base
+    if (!iaRespeitouNumeros(base, contexto, saida)) {
+      console.warn('⚠️ IA mudou ou inventou número na mensagem de aniversário — mandando a mensagem da loja')
+      return base
+    }
+    return saida
   } catch (e) {
     console.error('Erro Claude:', e)
-    return template
-      .replace(/\{\{nome\}\}/g, apelido ? `, ${apelido}` : '')
-      .replace(/\{\{empresa\}\}/g, companyName)
+    return base
   }
 }
 
@@ -94,7 +126,7 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function processarLoja(store: { id: string; company_name: string; whatsapp_birthday_template: string | null; whatsapp_provider: string | null; whatsapp_instance_url: string | null; whatsapp_instance_token: string | null; whatsapp_bulk_paused?: boolean }) {
+async function processarLoja(store: { id: string; company_name: string; vehicle_type?: string | null; whatsapp_birthday_template: string | null; whatsapp_provider: string | null; whatsapp_instance_url: string | null; whatsapp_instance_token: string | null; whatsapp_bulk_paused?: boolean }) {
   if (store.whatsapp_bulk_paused) {
     console.log(`⏸️ Loja ${store.company_name} com envios em massa pausados manualmente — pulando`)
     return { store_id: store.id, enviados: 0 }
@@ -113,9 +145,11 @@ async function processarLoja(store: { id: string; company_name: string; whatsapp
   const month = String(today.getMonth() + 1).padStart(2, '0')
   const day = String(today.getDate()).padStart(2, '0')
 
-  const company_name = store.company_name || 'Minha Oficina'
-  const template = store.whatsapp_birthday_template ||
-    '🎉 *Feliz aniversário{{nome}}!* 🎂🥳\n\nA equipe da *{{empresa}}* deseja muitas conquistas e bons quilômetros pela frente! 🏍️💨\n\nPra comemorar, você ganhou:\n🎁 *15% de desconto* em serviços da oficina ou peças à vista.\n\n⏰ Válido por 7 dias.\n\n*{{empresa}}* — cuidando da sua moto como você merece!'
+  const company_name = (store.company_name || '').trim() || 'Minha loja'
+  // Sem texto da loja: mensagem neutra, sem desconto (desconto só se a loja escrever no texto dela)
+  const emoji = store.vehicle_type === 'carro' ? ' 🚗' : store.vehicle_type === 'moto' ? ' 🏍️' : ''
+  const template = (store.whatsapp_birthday_template || '').trim() ||
+    `🎉 *Feliz aniversário{{nome}}!* 🎂🥳\n\nA equipe da *{{empresa}}* deseja muitas conquistas e bons quilômetros pela frente!${emoji}\n\nUm abraço da *{{empresa}}*!`
 
   // Buscar OS desta loja com aniversariantes do dia
   const { data: orders, error } = await supabase
@@ -161,20 +195,25 @@ async function processarLoja(store: { id: string; company_name: string; whatsapp
       }
 
       const apelido = cliente?.apelido || person.client_name.split(' ')[0]
-      const message = await personalizarMensagem(store.id, template, company_name, person.client_name, apelido, motos, null)
+      const base = montarMensagem(template, apelido, company_name)
+      const message = await personalizarMensagem(store.id, base, company_name, apelido, motos)
+      // Desconto gravado = o que está escrito na mensagem da loja
+      const desconto = descontoDoTexto(base)
 
       await sendWhatsAppText(normalizeBrPhone(person.client_phone), message, wppConfig, { storeId: store.id, feature: 'aniversario' })
 
-      const now = new Date()
-      await supabase.from('birthday_discounts').insert({
-        store_id: store.id,
-        service_order_id: person.id,
-        discount_percentage: 15.00,
-        starts_at: now.toISOString(),
-        expires_at: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-        is_active: true,
-        message_sent_at: now.toISOString(),
-      })
+      if (desconto) {
+        const now = new Date()
+        await supabase.from('birthday_discounts').insert({
+          store_id: store.id,
+          service_order_id: person.id,
+          discount_percentage: desconto,
+          starts_at: now.toISOString(),
+          expires_at: new Date(now.getTime() + validadeDoTexto(base) * 24 * 60 * 60 * 1000).toISOString(),
+          is_active: true,
+          message_sent_at: now.toISOString(),
+        })
+      }
 
       enviados++
       console.log(`✅ [${company_name}] Aniversário enviado para ${person.client_name}`)
@@ -198,7 +237,7 @@ Deno.serve(async (req) => {
 
     const { data: stores, error } = await supabase
       .from('store_settings')
-      .select('id, company_name, whatsapp_birthday_template, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, whatsapp_bulk_paused')
+      .select('id, company_name, vehicle_type, whatsapp_birthday_template, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, whatsapp_bulk_paused')
       .eq('active', true)
 
     if (error) throw error

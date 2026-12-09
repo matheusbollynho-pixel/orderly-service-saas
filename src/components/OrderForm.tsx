@@ -14,6 +14,7 @@ import { getMaintenanceKeywords, findKeywordInText, type MaintenanceKeyword } fr
 import { useTeamMembers } from '@/hooks/useTeamMembers';
 import { useVehicleLabel } from '@/hooks/useVehicleLabel';
 import { useStore } from '@/contexts/StoreContext';
+import { cpfAceitoNaOS, cpfSemDocumento } from '@/lib/documento';
 
 interface ClientData {
   name: string;
@@ -287,7 +288,7 @@ export function OrderForm({ onSubmit, onCancel, isSubmitting, initialData }: { o
 
   const isValid =
     formData.client.name &&
-    formData.client.cpf &&
+    cpfAceitoNaOS(formData.client.cpf) &&
     (teamMembers.length === 0 || !!formData.servicos.atendimento_id) &&
     formData.motos.every(m => m.placa && (!atendeOsDois || m.tipo));
 
@@ -322,6 +323,20 @@ export function OrderForm({ onSubmit, onCancel, isSubmitting, initialData }: { o
             <div className="space-y-2">
               <Label className="font-semibold">CPF *</Label>
               <Input placeholder="000.000.000-00" value={formData.client.cpf} onChange={(e) => updateField('client', 0, 'cpf', e.target.value)} className="h-12" />
+              {cpfSemDocumento(formData.client.cpf) ? (
+                <p className="text-xs text-muted-foreground">Cliente sem documento: a nota sai sem CPF e não dá para cobrar pelo Asaas.</p>
+              ) : formData.client.cpf.trim() && !cpfAceitoNaOS(formData.client.cpf) ? (
+                <p className="text-xs text-destructive">CPF inválido. Confira os números.</p>
+              ) : null}
+              {!cpfAceitoNaOS(formData.client.cpf) && (
+                <button
+                  type="button"
+                  className="text-xs text-primary underline"
+                  onClick={() => updateField('client', 0, 'cpf', '000.000.000-00')}
+                >
+                  Cliente sem documento? Usar 000.000.000-00
+                </button>
+              )}
             </div>
             <div className="space-y-2">
               <Label className="flex items-center gap-2 font-semibold"><Phone className="h-4 w-4" /> Telefone</Label>

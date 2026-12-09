@@ -10,7 +10,11 @@ import {
   sendReminderMessage,
   expireBirthdayDiscount,
   getClientBirthdayDiscount,
+  montarMensagemAniversario,
+  descontoDoTexto,
+  validadeDoTexto,
 } from '@/lib/birthdayService';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
 import type { BirthdayDiscount } from '@/lib/birthdayService';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -47,6 +51,7 @@ interface ClientDiscount {
 export default function AfterSalesPage() {
   const { isRestrictedUser } = useAuth();
   const { storeId } = useStore();
+  const { settings: lojaSettings } = useStoreSettings();
   const [clients, setClients] = useState<ClientDiscount[]>([]);
   const [loading, setLoading] = useState(true);
   const [sendingId, setSendingId] = useState<string | null>(null);
@@ -213,14 +218,14 @@ export default function AfterSalesPage() {
   const handleSendMessage = async (client: ClientDiscount) => {
     setSendingId(client.id);
     try {
-      // Create discount
-      await createBirthdayDiscount(client.id, 15);
-
-      // Send message
-      const success = await sendBirthdayMessage(client.phone, client.name);
-
+      const loja = textoAniversarioDaLoja();
+      if (!loja || !storeId) return;
+      // Manda o texto da loja; o desconto gravado é o que está escrito no texto
+      const success = await sendBirthdayMessage(client.phone, client.name, loja);
       if (success) {
-        // Reload data
+        const texto = montarMensagemAniversario(loja.template, client.name, loja.empresa);
+        const pct = descontoDoTexto(texto);
+        if (pct) await createBirthdayDiscount(client.id, storeId, pct, validadeDoTexto(texto));
         await loadData();
       }
     } catch (error) {
@@ -231,10 +236,25 @@ export default function AfterSalesPage() {
     }
   };
 
+  // Texto de aniversário configurado pela loja (Configurações › Mensagens)
+  const textoAniversarioDaLoja = (): { template: string; empresa: string } | null => {
+    const template = (lojaSettings?.whatsapp_birthday_template || '').trim();
+    if (!template) {
+      toast.error('Configure a mensagem de aniversário em Configurações antes de enviar.');
+      return null;
+    }
+    return { template, empresa: lojaSettings?.company_name || '' };
+  };
+
   const handleSendReminder = async (client: ClientDiscount) => {
+    if (!client.discount) return;
     setSendingId(client.id);
     try {
-      await sendReminderMessage(client.phone, client.name);
+      await sendReminderMessage(client.phone, client.name, {
+        empresa: lojaSettings?.company_name || '',
+        percentual: client.discount.discount_percentage,
+        expiraEm: client.discount.expires_at,
+      });
       await loadData();
     } catch (error) {
       console.error('Erro ao enviar lembrete:', error);
@@ -425,12 +445,21 @@ export default function AfterSalesPage() {
         return;
       }
 
+      const loja = textoAniversarioDaLoja();
+      if (!loja || !storeId) {
+        setSendingId(null);
+        return;
+      }
+
       // Send to all birthdays today
       let sucessos = 0;
       for (const person of birthdays) {
         console.log(`📱 Enviando para: ${person.client_name} (${person.client_phone})`);
-        const success = await sendBirthdayMessage(person.client_phone, person.client_name);
+        const success = await sendBirthdayMessage(person.client_phone, person.client_name, loja);
         if (success) {
+          const texto = montarMensagemAniversario(loja.template, person.client_name, loja.empresa);
+          const pct = descontoDoTexto(texto);
+          if (pct) await createBirthdayDiscount(person.id, storeId, pct, validadeDoTexto(texto));
           sucessos++;
           console.log(`✅ Mensagem enviada para ${person.client_name}`);
         } else {
