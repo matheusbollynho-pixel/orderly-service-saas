@@ -1,0 +1,69 @@
+// Catálogo das IAs das lojas (Configurações › IAs). Usado pelo app e pelas funções do servidor.
+// store_settings.ia_desligadas guarda os ids DESLIGADOS (vazio = tudo ligado).
+// O atendimento no WhatsApp usa o campo antigo ai_enabled (não entra em ia_desligadas).
+
+export type IaId = 'atendimento' | 'aniversario' | 'financeiro' | 'produto' | 'cotacao'
+
+export type CategoriaIa = 'Atendimento' | 'Financeiro' | 'Estoque e compras'
+
+export interface IaCatalogo {
+  id: IaId
+  nome: string
+  categoria: CategoriaIa
+  /** O que ela faz pela loja (texto do cartão) */
+  oQueFaz: string
+  /** O que acontece quando a loja desliga */
+  desligada: string
+  /** Onde a loja usa no app (vazio = roda sozinha) */
+  onde?: string
+  /** Nomes em ai_usage_log que contam como uso desta IA */
+  funcoes: string[]
+}
+
+export const IAS: IaCatalogo[] = [
+  {
+    id: 'atendimento', nome: 'Atendente no WhatsApp 24h', categoria: 'Atendimento',
+    oQueFaz: 'Responde os clientes no WhatsApp a qualquer hora: tira dúvidas, consulta o estoque e agenda serviço.',
+    desligada: 'As mensagens chegam no WhatsApp da loja e ninguém responde automático.',
+    funcoes: ['ia-atendimento', 'ai-notes-assistant'],
+  },
+  {
+    id: 'aniversario', nome: 'Aniversário personalizado', categoria: 'Atendimento',
+    oQueFaz: 'Deixa a mensagem de aniversário da loja mais pessoal (nome, veículo), sem mudar desconto nem prazo.',
+    desligada: 'A mensagem de aniversário vai com o texto da loja, igual para todos.',
+    onde: 'Pós-venda',
+    funcoes: ['send-birthday-messages'],
+  },
+  {
+    id: 'financeiro', nome: 'Pergunte ao financeiro', categoria: 'Financeiro',
+    oQueFaz: 'Responde perguntas sobre o caixa e as vendas da loja, tipo "quanto vendi semana passada?".',
+    desligada: 'O botão "Pergunte ao financeiro" some dos Relatórios.',
+    onde: 'Relatórios',
+    funcoes: ['financeiro-perguntar'],
+  },
+  {
+    id: 'produto', nome: 'Preencher produto com IA', categoria: 'Estoque e compras',
+    oQueFaz: 'Lê a descrição da peça e preenche os campos do cadastro. Nunca inventa preço, fornecedor ou NCM.',
+    desligada: 'O cadastro de produto fica só manual.',
+    onde: 'Estoque › Novo produto',
+    funcoes: ['ai-fill-product'],
+  },
+  {
+    id: 'cotacao', nome: 'Ler resposta de cotação', categoria: 'Estoque e compras',
+    oQueFaz: 'Lê a resposta que o fornecedor mandou e separa o preço de cada peça.',
+    desligada: 'O preço da cotação é digitado à mão.',
+    onde: 'Cotação',
+    funcoes: ['cotacao-ler-resposta'],
+  },
+]
+
+export const CATEGORIAS_IA: CategoriaIa[] = ['Atendimento', 'Financeiro', 'Estoque e compras']
+
+/** A loja deixou esta IA ligada? (o atendimento usa ai_enabled) */
+export function iaLigada(
+  loja: { ia_desligadas?: string[] | null; ai_enabled?: boolean | null } | null | undefined,
+  id: IaId,
+): boolean {
+  if (id === 'atendimento') return loja?.ai_enabled ?? true
+  return !(loja?.ia_desligadas ?? []).includes(id)
+}

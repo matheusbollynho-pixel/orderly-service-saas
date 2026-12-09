@@ -47,6 +47,7 @@ import { useTeamMembers } from '@/hooks/useTeamMembers';
 import { useMechanics } from '@/hooks/useMechanics';
 import { useColaboradorLogado } from '@/hooks/useColaboradorLogado';
 import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { useIasDaLoja } from '@/hooks/useIasDaLoja';
 import { useTiposCliente } from '@/hooks/useTiposCliente';
 import { EntradaXml } from '@/components/estoque/EntradaXml';
 import { AbaAlmoxarifado } from '@/components/estoque/AbaAlmoxarifado';
@@ -191,6 +192,8 @@ function ProductFormDialog({ open, product, isEditing, isSaving, usaAlmox, onCha
   const { data: lojaOnline = false } = useLojaOnlineAtiva();
   const { canAccess, getUpgradeLink, getRequiredPlan } = usePlanFeatures();
   const iaLocked = !canAccess('ia-atendimento');
+  // Loja desligou "Preencher produto com IA" em Configurações › IAs: o quadro some
+  const iaProdutoLigada = useIasDaLoja().ligada('produto');
   const [showIaUpgrade, setShowIaUpgrade] = useState(false);
   const [aiDescription, setAiDescription] = useState('');
   const [isAiLoading, setIsAiLoading] = useState(false);
@@ -251,7 +254,7 @@ function ProductFormDialog({ open, product, isEditing, isSaving, usaAlmox, onCha
               </div>
               <p className="text-xs text-muted-foreground">Descreva a peça e a IA preenche os campos automaticamente. Assine o Premium pra liberar.</p>
             </section>
-          ) : (
+          ) : !iaProdutoLigada ? null : (
             <section className="rounded-xl border border-primary/30 bg-primary/5 p-3 space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-primary">
                 <Sparkles className="h-4 w-4" />

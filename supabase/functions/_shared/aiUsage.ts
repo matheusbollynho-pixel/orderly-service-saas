@@ -1,3 +1,5 @@
+import type { IaId } from './iasCatalogo.ts'
+
 // Registra uso de IA por loja (tokens + custo real) e permite checar
 // se a loja já estourou o orçamento mensal do plano dela.
 
@@ -11,7 +13,7 @@ const MODEL_PRICING: Record<string, { input: number; output: number }> = {
 
 // Cotação aproximada USD -> BRL, só pra exibir o gasto em reais.
 // Ajustar de vez em quando — não é uma cotação em tempo real.
-const USD_TO_BRL = 5.3
+export const USD_TO_BRL = 5.3
 
 // Orçamento mensal incluído por plano, em reais. NULL/undefined na loja = usa este default.
 // Básico e Pro não vendem IA (só Premium) — ficam com R$0, o que já bloqueia
@@ -91,16 +93,19 @@ export async function logAiUsage(
 export async function checkAiBudget(
   // deno-lint-ignore no-explicit-any
   supabase: any,
-  storeId: string | null | undefined
-): Promise<{ allowed: boolean; spentBrl: number; budgetBrl: number }> {
+  storeId: string | null | undefined,
+  /** Qual IA está chamando: se a loja desligou ela em Configurações › IAs, bloqueia (desligada = true) */
+  ia?: IaId,
+): Promise<{ allowed: boolean; spentBrl: number; budgetBrl: number; desligada?: boolean }> {
   if (!storeId) return { allowed: false, spentBrl: 0, budgetBrl: 0 }
   try {
     const { data: store, error: storeErr } = await supabase
       .from('store_settings')
-      .select('plan, ai_monthly_budget_brl, ai_budget_avulso_desde')
+      .select('plan, ai_monthly_budget_brl, ai_budget_avulso_desde, ia_desligadas')
       .eq('id', storeId)
       .maybeSingle()
     if (storeErr || !store) throw storeErr ?? new Error('loja não encontrada')
+    if (ia && (store.ia_desligadas ?? []).includes(ia)) return { allowed: false, spentBrl: 0, budgetBrl: 0, desligada: true }
 
     const budgetBrl = store.ai_monthly_budget_brl ?? PLAN_BUDGET_BRL[store.plan ?? 'trial'] ?? PLAN_BUDGET_BRL.trial
     if (budgetBrl === Infinity) return { allowed: true, spentBrl: 0, budgetBrl }

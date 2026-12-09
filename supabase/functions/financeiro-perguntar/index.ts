@@ -41,7 +41,8 @@ Deno.serve(async (req) => {
     const pergunta = typeof corpo?.pergunta === 'string' ? corpo.pergunta.trim().slice(0, 500) : ''
     if (pergunta.length < 3) return erro('Escreva a pergunta.')
 
-    const orcamento = await checkAiBudget(admin, loja)
+    const orcamento = await checkAiBudget(admin, loja, 'financeiro')
+    if (orcamento.desligada) return erro('Esta IA está desligada na loja. Para usar, ligue em Configurações › IAs.', 403)
     if (!orcamento.allowed) {
       return erro(orcamento.budgetBrl > 0
         ? 'O limite de uso da IA deste mês acabou. Fale com o suporte para liberar mais.'

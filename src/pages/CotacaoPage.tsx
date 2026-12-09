@@ -1,6 +1,7 @@
 import { lerMarcas, repAtende } from '@/lib/marcasRep';
 import { confirmar } from '@/components/v2/Confirmacao';
 import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { useIasDaLoja } from '@/hooks/useIasDaLoja';
 import { useMemo, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -57,8 +58,10 @@ export default function CotacaoPage() {
   const aEnviar = cot.itens.filter((i) => i.status === 'pendente' && i.pedido_preco_id && !segurados.has(i.id)).length;
   const aCaminho = cot.itens.filter((i) => i.status === 'pedido').length;
   const [verIA, setVerIA] = useState(false);
-  // Ler resposta com IA só em plano com IA (Premium/Enterprise). Os outros usam link e preço manual.
-  const temIA = usePlanFeatures().canAccess('ia-atendimento');
+  // Ler resposta com IA só em plano com IA (Premium/Enterprise) e com a IA ligada em Configurações › IAs.
+  // Os outros usam link e preço manual.
+  const iaCotacaoLigada = useIasDaLoja().ligada('cotacao');
+  const temIA = usePlanFeatures().canAccess('ia-atendimento') && iaCotacaoLigada;
 
   return (
     <div className="space-y-4">
@@ -792,7 +795,8 @@ const VAZIO: Partial<Representante> = {
 };
 
 function AbaRepresentantes({ cot }: { cot: Cot }) {
-  const temIA = usePlanFeatures().canAccess('ia-atendimento');
+  const iaCotacaoLigada = useIasDaLoja().ligada('cotacao');
+  const temIA = usePlanFeatures().canAccess('ia-atendimento') && iaCotacaoLigada;
   const [form, setForm] = useState<Partial<Representante> | null>(null);
   const [verDic, setVerDic] = useState(false);
 

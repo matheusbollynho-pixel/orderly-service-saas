@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 import { Tags, ReceiptText } from 'lucide-react';
 import { ConfigFiscal } from '@/components/fiscal/ConfigFiscal';
+import { CentralIAs } from '@/components/config/CentralIAs';
 import { AVISO_LOJISTA_PADRAO, VARIAVEIS_AVISO_LOJISTA, montarAvisoLojista } from '../../supabase/functions/_shared/avisoLojista';
 import { toast } from 'sonner';
 import { TabelaJurosParcelas } from '@/components/cobranca/TabelaJurosParcelas';
@@ -187,6 +188,9 @@ export default function ConfigToolsPage() {
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [showRawNotes, setShowRawNotes] = useState(false);
+  // Central de IAs: quadros do atendimento (fechados por padrão)
+  const [abrirEnsinar, setAbrirEnsinar] = useState(false);
+  const [abrirPerfil, setAbrirPerfil] = useState(false);
 
   const { updateOrder, isUpdating } = useServiceOrders();
 
@@ -331,7 +335,7 @@ export default function ConfigToolsPage() {
             <MessageSquare size={15} /> Mensagens
           </TabsTrigger>
           <TabsTrigger value="ia" className="flex-1 shrink-0 flex items-center gap-2">
-            <Bot size={15} /> IA
+            <Bot size={15} /> IAs
           </TabsTrigger>
           <TabsTrigger value="cobranca" className="flex-1 shrink-0 flex items-center gap-2">
             <Wallet size={15} /> Cobrança online
@@ -486,46 +490,6 @@ export default function ConfigToolsPage() {
                 <p className="text-xs text-neutral-500">Usado pela IA para informar clientes sobre pagamento</p>
               </div>
 
-              {/* Como a IA apresenta a loja (perfil público: só estes campos e os de cima vão para as IAs) */}
-              <div className="border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
-                <div>
-                  <p className="text-xs text-neutral-400 font-semibold uppercase tracking-wide">Como a IA apresenta sua loja</p>
-                  <p className="text-xs text-neutral-500">A IA só fala da loja o que estiver escrito aqui e nos campos acima. O que ficar vazio, ela responde que vai confirmar com a equipe. Chaves, telefone do dono e dados fiscais nunca vão para a IA.</p>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-neutral-400 font-medium">Ramo da loja</label>
-                  <input type="text" value={iaRamo} maxLength={200} onChange={e => setIaRamo(e.target.value)}
-                    placeholder="Ex: Oficina de motos / Acessórios automotivos e estofaria"
-                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-neutral-400 font-medium">O que vendemos</label>
-                  <textarea rows={2} value={iaOQueVende} maxLength={1000} onChange={e => setIaOQueVende(e.target.value)}
-                    placeholder="Ex: Peças e acessórios para carros e motos, produtos de limpeza automotiva (Vonixx), tapetes, capas de banco"
-                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-neutral-400 font-medium">Serviços que fazemos</label>
-                  <textarea rows={2} value={iaServicos} maxLength={1000} onChange={e => setIaServicos(e.target.value)}
-                    placeholder="Ex: Higienização de bancos, reforma de estofado, solda"
-                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
-                  <p className="text-xs text-neutral-500">A IA só confirma serviço que estiver aqui.</p>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-neutral-400 font-medium">O que NÃO fazemos</label>
-                  <textarea rows={2} value={iaNaoFaz} maxLength={1000} onChange={e => setIaNaoFaz(e.target.value)}
-                    placeholder="Ex: Remendo de pneu, retífica de motor"
-                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs text-neutral-400 font-medium">Site da loja (se tiver)</label>
-                  <input type="text" value={siteUrl} onChange={e => setSiteUrl(e.target.value)}
-                    placeholder="Ex: www.minhaloja.com.br"
-                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
-                  <p className="text-xs text-neutral-500">Com a loja online ligada, a IA manda o link do site e de cada produto.</p>
-                </div>
-              </div>
-
               {/* Termos de Assinatura (Inspeção e Entrega) */}
               <div className="border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
                 <p className="text-xs text-neutral-400 font-semibold uppercase tracking-wide">Termos de Assinatura (OS)</p>
@@ -574,44 +538,25 @@ export default function ConfigToolsPage() {
               onClose={() => setShowIaUpgrade(false)}
             />
           )}
-          {iaLocked ? (
-            <div className="border border-white/10 rounded-lg p-6 bg-black/20 flex flex-col items-center text-center gap-3">
-              <div className="bg-primary/10 p-3 rounded-full">
-                <Lock className="h-6 w-6 text-primary" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-neutral-200">IA de atendimento é exclusiva do plano Premium</p>
-                <p className="text-xs text-neutral-500 mt-1 max-w-sm">Assistente virtual 24h no WhatsApp (Max) e preenchimento de produtos por IA no estoque. Assine o Premium pra liberar.</p>
-              </div>
-              <Button onClick={() => setShowIaUpgrade(true)} className="gap-1.5">
-                <Star className="h-4 w-4" /> Ver plano Premium
-              </Button>
-            </div>
-          ) : loadingSettings ? (
+          {loadingSettings && !settings ? (
             <p className="text-sm text-neutral-400">Carregando...</p>
           ) : (
-            <>
-              <div className="flex items-center justify-between p-3 border border-white/10 rounded-lg bg-black/20">
-                <div>
-                  <p className="text-sm font-medium text-neutral-200">Assistente Virtual (WhatsApp)</p>
-                  <p className="text-xs text-neutral-500">Ativa ou desativa o atendimento automático por IA</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAiEnabled(v => !v)}
-                  title={aiEnabled ? 'Desativar IA' : 'Ativar IA'}
-                  className={cn(
-                    'relative w-11 h-6 rounded-full transition-colors',
-                    aiEnabled ? 'bg-primary' : 'bg-white/20'
-                  )}
-                >
-                  <span className={cn(
-                    'absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform',
-                    aiEnabled ? 'translate-x-5' : 'translate-x-0'
-                  )} />
-                </button>
-              </div>
-
+            <CentralIAs
+              settings={settings}
+              bloqueado={iaLocked}
+              onVerPlano={() => setShowIaUpgrade(true)}
+              onAtendimentoMudou={setAiEnabled}
+              extraAtendimento={
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant={abrirEnsinar ? 'default' : 'outline'} className="h-8 text-xs" onClick={() => setAbrirEnsinar((v) => !v)}>
+                      Ensinar a IA {abrirEnsinar ? '▲' : '▼'}
+                    </Button>
+                    <Button type="button" size="sm" variant={abrirPerfil ? 'default' : 'outline'} className="h-8 text-xs" onClick={() => setAbrirPerfil((v) => !v)}>
+                      Perfil da loja {abrirPerfil ? '▲' : '▼'}
+                    </Button>
+                  </div>
+                  {abrirEnsinar && (
               <div className="border border-white/10 rounded-lg bg-black/20 overflow-hidden">
                 <div className="px-3 pt-3 pb-2 flex items-start gap-2">
                   <Bot className="h-4 w-4 text-primary mt-0.5 flex-shrink-0" />
@@ -695,11 +640,55 @@ export default function ConfigToolsPage() {
                   )}
                 </div>
               </div>
-
-              <Button className="w-full" disabled={saving} onClick={handleSave}>
-                {saving ? 'Salvando...' : 'Salvar configurações da IA'}
-              </Button>
-            </>
+                  )}
+                  {abrirPerfil && (
+              <div className="border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
+                <div>
+                  <p className="text-xs text-neutral-400 font-semibold uppercase tracking-wide">Como a IA apresenta sua loja</p>
+                  <p className="text-xs text-neutral-500">A IA só fala da loja o que estiver escrito aqui e nos dados da aba Loja (endereço, horário, pagamento, Instagram). O que ficar vazio, ela responde que vai confirmar com a equipe. Chaves, telefone do dono e dados fiscais nunca vão para a IA.</p>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">Ramo da loja</label>
+                  <input type="text" value={iaRamo} maxLength={200} onChange={e => setIaRamo(e.target.value)}
+                    placeholder="Ex: Oficina de motos / Acessórios automotivos e estofaria"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">O que vendemos</label>
+                  <textarea rows={2} value={iaOQueVende} maxLength={1000} onChange={e => setIaOQueVende(e.target.value)}
+                    placeholder="Ex: Peças e acessórios para carros e motos, produtos de limpeza automotiva (Vonixx), tapetes, capas de banco"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">Serviços que fazemos</label>
+                  <textarea rows={2} value={iaServicos} maxLength={1000} onChange={e => setIaServicos(e.target.value)}
+                    placeholder="Ex: Higienização de bancos, reforma de estofado, solda"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                  <p className="text-xs text-neutral-500">A IA só confirma serviço que estiver aqui.</p>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">O que NÃO fazemos</label>
+                  <textarea rows={2} value={iaNaoFaz} maxLength={1000} onChange={e => setIaNaoFaz(e.target.value)}
+                    placeholder="Ex: Remendo de pneu, retífica de motor"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">Site da loja (se tiver)</label>
+                  <input type="text" value={siteUrl} onChange={e => setSiteUrl(e.target.value)}
+                    placeholder="Ex: www.minhaloja.com.br"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                  <p className="text-xs text-neutral-500">Com a loja online ligada, a IA manda o link do site e de cada produto.</p>
+                </div>
+              </div>
+                  )}
+                  {(abrirEnsinar || abrirPerfil) && (
+                    <Button className="w-full" disabled={saving} onClick={handleSave}>
+                      {saving ? 'Salvando...' : 'Salvar o que a IA sabe da loja'}
+                    </Button>
+                  )}
+                </>
+              }
+            />
           )}
         </TabsContent>
 

@@ -145,7 +145,8 @@ Deno.serve(async (req) => {
     .order('created_at', { ascending: true })
     .limit(500)
 
-  const budget = await checkAiBudget(supabaseAdmin, storeId)
+  const budget = await checkAiBudget(supabaseAdmin, storeId, 'cotacao')
+  if (budget.desligada) return json({ error: 'Esta IA está desligada na loja. Para usar, ligue em Configurações › IAs.' }, 403)
   if (!budget.allowed) {
     return json({ error: `Limite de IA do plano atingido este mês (R$ ${budget.spentBrl.toFixed(2)} de R$ ${budget.budgetBrl.toFixed(2)}).` }, 402)
   }

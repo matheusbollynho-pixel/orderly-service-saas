@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Loader2, Send, Sparkles } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { usePlanFeatures } from '@/hooks/usePlanFeatures';
+import { useIasDaLoja } from '@/hooks/useIasDaLoja';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
@@ -44,6 +45,8 @@ export function PergunteFinanceiro() {
   const [pensando, setPensando] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
   const liberado = canAccess('ia-atendimento');
+  // Loja desligou esta IA em Configurações › IAs: o botão some
+  const ligada = useIasDaLoja().ligada('financeiro');
 
   useEffect(() => { fim.current?.scrollIntoView({ behavior: 'smooth' }); }, [falas, pensando]);
 
@@ -63,6 +66,8 @@ export function PergunteFinanceiro() {
       setPensando(false);
     }
   };
+
+  if (liberado && !ligada) return null;
 
   return (
     <>

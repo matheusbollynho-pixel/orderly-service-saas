@@ -53,9 +53,9 @@ async function personalizarMensagem(
 ): Promise<string> {
   if (!ANTHROPIC_API_KEY) return base
 
-  const budget = await checkAiBudget(supabase, storeId)
+  const budget = await checkAiBudget(supabase, storeId, 'aniversario')
   if (!budget.allowed) {
-    console.log(`⏭️ Loja ${storeId} sem orçamento de IA — usando a mensagem da loja sem personalizar`)
+    console.log(`⏭️ Loja ${storeId} ${budget.desligada ? 'desligou o aniversário personalizado' : 'sem orçamento de IA'} — usando a mensagem da loja sem personalizar`)
     return base
   }
 
