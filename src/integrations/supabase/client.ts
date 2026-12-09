@@ -9,43 +9,23 @@ export const INITIAL_URL_SEARCH = typeof window !== 'undefined' ? window.locatio
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
-// Criar fallback de storage para Safari Private Browsing
-const createSafariCompatibleStorage = () => {
-  console.log('🔐 Criando storage compatível com Safari...');
-  const inMemoryStorage: Record<string, string> = {};
-  
-  // Usar sempre in-memory storage para evitar problemas de segurança em Safari
-  const storage = {
-    getItem: (key: string) => {
-      const value = inMemoryStorage[key] || null;
-      console.log('📦 Storage.getItem:', key, '=', value ? 'found' : 'null');
-      return value;
-    },
-    setItem: (key: string, value: string) => {
-      console.log('📦 Storage.setItem:', key);
-      inMemoryStorage[key] = value;
-    },
-    removeItem: (key: string) => {
-      console.log('📦 Storage.removeItem:', key);
-      delete inMemoryStorage[key];
-    },
-    clear: () => {
-      console.log('📦 Storage.clear');
-      Object.keys(inMemoryStorage).forEach(key => {
-        delete inMemoryStorage[key];
-      });
-    },
-    key: (index: number) => {
-      const keys = Object.keys(inMemoryStorage);
-      return keys[index] || null;
-    },
-    get length() {
-      return Object.keys(inMemoryStorage).length;
-    }
-  };
-  
-  console.log('✅ Storage criado com sucesso');
-  return storage;
+// Onde o login fica guardado. Antes era SÓ na memória da página, e por isso atualizar (F5) voltava pro login.
+// Agora usa o localStorage do navegador (padrão do Supabase): o login sobrevive ao F5 e a fechar a aba.
+// Se o navegador bloquear o localStorage (alguma navegação privada antiga), cai na memória como antes.
+const criarStorageDaSessao = () => {
+  try {
+    const teste = '__ss_teste__';
+    window.localStorage.setItem(teste, '1');
+    window.localStorage.removeItem(teste);
+    return window.localStorage;
+  } catch {
+    const memoria: Record<string, string> = {};
+    return {
+      getItem: (key: string) => memoria[key] ?? null,
+      setItem: (key: string, value: string) => { memoria[key] = value; },
+      removeItem: (key: string) => { delete memoria[key]; },
+    };
+  }
 };
 
 // Import the supabase client like this:
@@ -53,7 +33,7 @@ const createSafariCompatibleStorage = () => {
 
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
-    storage: createSafariCompatibleStorage(),
+    storage: criarStorageDaSessao(),
     persistSession: true,
     autoRefreshToken: true,
     detectSessionInUrl: true,
