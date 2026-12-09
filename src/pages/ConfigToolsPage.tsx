@@ -167,6 +167,11 @@ export default function ConfigToolsPage() {
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
   const [openingHours, setOpeningHours] = useState('');
   const [paymentMethods, setPaymentMethods] = useState('');
+  const [iaRamo, setIaRamo] = useState('');
+  const [iaOQueVende, setIaOQueVende] = useState('');
+  const [iaServicos, setIaServicos] = useState('');
+  const [iaNaoFaz, setIaNaoFaz] = useState('');
+  const [siteUrl, setSiteUrl] = useState('');
   const [inspectionTermsText, setInspectionTermsText] = useState('');
   const [deliveryTermsText, setDeliveryTermsText] = useState('');
   const [templates, setTemplates] = useState<Record<MessageKey, string>>({
@@ -201,6 +206,11 @@ export default function ConfigToolsPage() {
       setGoogleMapsUrl(settings.google_maps_url || '');
       setOpeningHours(settings.opening_hours || '');
       setPaymentMethods(settings.payment_methods || '');
+      setIaRamo(settings.ia_ramo || '');
+      setIaOQueVende(settings.ia_o_que_vende || '');
+      setIaServicos(settings.ia_servicos || '');
+      setIaNaoFaz(settings.ia_nao_faz || '');
+      setSiteUrl(settings.site_url || '');
       setInspectionTermsText(settings.inspection_terms_text || DEFAULT_INSPECTION_TERMS_TEXT);
       setDeliveryTermsText(settings.delivery_terms_text || DEFAULT_DELIVERY_TERMS_TEXT);
       setTemplates({
@@ -226,6 +236,9 @@ export default function ConfigToolsPage() {
   }
 
   function handleSave() {
+    // Site: aceita "www.loja.com.br" e completa o https://
+    const site = siteUrl.trim().replace(/\s+/g, '');
+    const siteFinal = site ? (/^https?:\/\//i.test(site) ? site : `https://${site}`) : null;
     saveSettings({
       company_name: companyName,
       store_phone: storePhone,
@@ -241,6 +254,11 @@ export default function ConfigToolsPage() {
       google_maps_url: googleMapsUrl || null,
       opening_hours: openingHours || null,
       payment_methods: paymentMethods || null,
+      ia_ramo: iaRamo.trim() || null,
+      ia_o_que_vende: iaOQueVende.trim() || null,
+      ia_servicos: iaServicos.trim() || null,
+      ia_nao_faz: iaNaoFaz.trim() || null,
+      site_url: siteFinal,
       inspection_terms_text: inspectionTermsText || DEFAULT_INSPECTION_TERMS_TEXT,
       delivery_terms_text: deliveryTermsText || DEFAULT_DELIVERY_TERMS_TEXT,
       ...templates,
@@ -466,6 +484,46 @@ export default function ConfigToolsPage() {
                   className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200"
                 />
                 <p className="text-xs text-neutral-500">Usado pela IA para informar clientes sobre pagamento</p>
+              </div>
+
+              {/* Como a IA apresenta a loja (perfil público: só estes campos e os de cima vão para as IAs) */}
+              <div className="border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
+                <div>
+                  <p className="text-xs text-neutral-400 font-semibold uppercase tracking-wide">Como a IA apresenta sua loja</p>
+                  <p className="text-xs text-neutral-500">A IA só fala da loja o que estiver escrito aqui e nos campos acima. O que ficar vazio, ela responde que vai confirmar com a equipe. Chaves, telefone do dono e dados fiscais nunca vão para a IA.</p>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">Ramo da loja</label>
+                  <input type="text" value={iaRamo} maxLength={200} onChange={e => setIaRamo(e.target.value)}
+                    placeholder="Ex: Oficina de motos / Acessórios automotivos e estofaria"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">O que vendemos</label>
+                  <textarea rows={2} value={iaOQueVende} maxLength={1000} onChange={e => setIaOQueVende(e.target.value)}
+                    placeholder="Ex: Peças e acessórios para carros e motos, produtos de limpeza automotiva (Vonixx), tapetes, capas de banco"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">Serviços que fazemos</label>
+                  <textarea rows={2} value={iaServicos} maxLength={1000} onChange={e => setIaServicos(e.target.value)}
+                    placeholder="Ex: Higienização de bancos, reforma de estofado, solda"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                  <p className="text-xs text-neutral-500">A IA só confirma serviço que estiver aqui.</p>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">O que NÃO fazemos</label>
+                  <textarea rows={2} value={iaNaoFaz} maxLength={1000} onChange={e => setIaNaoFaz(e.target.value)}
+                    placeholder="Ex: Remendo de pneu, retífica de motor"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-neutral-400 font-medium">Site da loja (se tiver)</label>
+                  <input type="text" value={siteUrl} onChange={e => setSiteUrl(e.target.value)}
+                    placeholder="Ex: www.minhaloja.com.br"
+                    className="w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200" />
+                  <p className="text-xs text-neutral-500">Com a loja online ligada, a IA manda o link do site e de cada produto.</p>
+                </div>
               </div>
 
               {/* Termos de Assinatura (Inspeção e Entrega) */}

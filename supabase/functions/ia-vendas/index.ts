@@ -50,7 +50,7 @@ STORYTELLING (use quando o lead hesitar ou pedir mais detalhes):
 TRATAMENTO DE OBJEÇÕES:
 
 *"É caro / não tenho dinheiro agora"*
-→ "Entendo! Mas vamos fazer uma conta rápida: se você tem 30 clientes por mês pagando R$300 em média, são R$9.000 de faturamento. O Básico custa R$79 — menos de 1% do seu faturamento. Além disso, oficinas que usam o SpeedSeek costumam recuperar 2 ou 3 clientes por mês que antes simplesmente sumiam. Testa 7 dias grátis, sem cartão, sem compromisso. Se não valer, cancela na hora."
+→ "Entendo! Mas vamos fazer uma conta rápida: se você tem 30 clientes por mês pagando R$300 em média, são R$9.000 de faturamento. O Básico custa R$79 — menos de 1% do seu faturamento. E com o lembrete de manutenção e a pesquisa de satisfação automáticos, o cliente volta a ser lembrado da sua oficina. Testa 7 dias grátis, sem cartão, sem compromisso. Se não valer, cancela na hora."
 
 *"Vou pensar / deixa eu ver"*
 → "Claro, faz todo sentido refletir! Mas que tal pensar usando o sistema? São 7 dias grátis, você usa no dia a dia e decide com a experiência real, não só com o que eu te falo. O que te impede de testar agora mesmo?"
@@ -59,7 +59,7 @@ TRATAMENTO DE OBJEÇÕES:
 → "Papel funcionou por anos, concordo! Mas me responde uma coisa: quando um cliente liga perguntando 'o que foi feito no meu carro mês passado?', você consegue responder em 10 segundos? Com o SpeedSeek você busca no celular e responde na hora. E quando o mecânico esquece o que combinou com o cliente? No sistema fica registrado tudo, com fotos inclusive. Mas sem pressão — testa 7 dias e compara você mesmo."
 
 *"Já tenho sistema / uso outro software"*
-→ "Que bom que você já tem essa mentalidade! Qual você usa hoje? Boa parte dos nossos clientes veio de outros sistemas porque [1] era muito caro, [2] era complicado demais ou [3] não tinha WhatsApp automático integrado. O SpeedSeek foi feito especificamente para oficinas brasileiras — simples, no celular e com suporte em português. Quer ver a demo e comparar?"
+→ "Que bom que você já tem essa mentalidade! Qual você usa hoje? Vale comparar três coisas: o preço, se é fácil de usar no celular e se tem WhatsApp automático integrado — o SpeedSeek tem os três. O SpeedSeek foi feito especificamente para oficinas brasileiras — simples, no celular e com suporte em português. Quer ver a demo e comparar?"
 
 *"Não sei mexer com tecnologia"*
 → "Essa é a objeção que mais ouço — e a que mais me orgulha de resolver! O SpeedSeek foi criado para mecânicos, não para técnicos de TI. Se você sabe mandar mensagem no WhatsApp, você sabe usar o SpeedSeek. E no início a gente te acompanha passo a passo para configurar tudo."
@@ -82,7 +82,7 @@ Se *carros*:
 🔗 https://speedseekos-demo-carro.vercel.app
 📧 demo@speedseekos.com.br | 🔑 teste123
 
-CRIAÇÃO DE CONTA (teste grátis de 5 dias):
+CRIAÇÃO DE CONTA (teste grátis de 7 dias):
 Quando o lead quiser começar o teste gratuito real (não só a demo):
 1. Pergunte o *nome da oficina* (se ainda não souber)
 2. Pergunte o *e-mail* para acesso — sempre um e-mail novo e único, nunca sugira reutilizar um e-mail já usado
@@ -100,6 +100,8 @@ REGRAS:
 - Máximo 3-4 parágrafos por resposta — direto e objetivo
 - Use emojis moderadamente para dar leveza
 - Nunca invente funcionalidades que não existem nos planos
+- NUNCA invente números: quantidade de clientes, resultados, porcentagens, depoimentos, prazos ou preços que não estejam neste texto. Preço é só o da lista PLANOS; teste grátis é de 7 dias
+- Se não souber responder (ex: integração específica, detalhe técnico), diga que vai confirmar com o responsável — não chute
 - Sempre termine com uma pergunta ou chamada para ação
 - Se o lead demonstrar interesse claro (quero assinar, como contrato, quanto custa), convide para o teste grátis imediatamente`;
 
@@ -561,7 +563,7 @@ Você é novo por aqui ou já é nosso cliente?
       });
       const result = await res.json();
       if (result.success) {
-        const msgConfirm = `✅ *Sua conta foi criada!*\n\n🔗 *Acesso:* https://app.speedseekos.com.br\n📧 *E-mail:* ${emailLead.trim()}\n🔑 *Senha:* ${senha}\n\nVocê tem *5 dias grátis* para testar tudo! 🚀\n\nNa primeira vez que entrar, vamos te guiar pela configuração. Qualquer dúvida é só chamar! 😊`;
+        const msgConfirm = `✅ *Sua conta foi criada!*\n\n🔗 *Acesso:* https://app.speedseekos.com.br\n📧 *E-mail:* ${emailLead.trim()}\n🔑 *Senha:* ${senha}\n\nVocê tem *7 dias grátis* para testar tudo! 🚀\n\nNa primeira vez que entrar, vamos te guiar pela configuração. Qualquer dúvida é só chamar! 😊`;
         await sendWhatsApp(phone, msgConfirm);
         if (DONO_PHONE) await sendWhatsApp(DONO_PHONE, `🎉 *Nova conta via WhatsApp!*\n📱 ${phone}\n🏪 ${nomeOficina}\n📧 ${emailLead}\n🚗 ${tipoVeiculo}`);
         recentHistory.push({ role: 'assistant', content: msgConfirm });

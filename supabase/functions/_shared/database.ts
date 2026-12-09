@@ -377,34 +377,94 @@ export async function buscarMateriaisOS(
 // ESTOQUE
 // ============================================================
 
+/** O que a IA recebe de cada produto: só dado do cadastro, preço igual ao do site (promoção só se for menor). */
 export interface ProdutoEstoque {
   id: string;
-  name: string;
-  stock_current: number;
-  sale_price: number | null;
-  category: string | null;
+  nome: string;
+  quantidade: number;
+  preco: number | null;
+  preco_sem_promocao?: number;
+  categoria: string | null;
+  link_site?: string;          // só para produto que aparece no site da loja
 }
 
+/** Perfil público da loja (função loja_perfil_publico): lista permitida, sem chave nem dado do dono. */
+export interface PerfilPublico {
+  nome?: string; ramo?: string; atende?: string; o_que_vende?: string; servicos?: string; nao_faz?: string;
+  endereco?: string; telefone?: string; horario?: string; formas_pagamento?: string; instagram?: string;
+  mapa?: string; site?: string;
+  site_compra?: { retirada_na_loja?: boolean; entrega_na_cidade?: boolean; envio_correios?: boolean; desconto_pix_pct?: number; parcelas_cartao_max?: number };
+}
+
+export async function buscarPerfilPublico(sb: SupabaseClient, storeId?: string | null): Promise<PerfilPublico> {
+  if (!storeId) return {};
+  const { data, error } = await sb.rpc('loja_perfil_publico', { p_store_id: storeId });
+  if (error) console.error('❌ loja_perfil_publico:', error.message);
+  return (data as PerfilPublico | null) ?? {};
+}
+
+/**
+ * Busca de produto para a IA. resultado:
+ *  - 'encontrado': o nome tem todas as palavras pedidas
+ *  - 'parecidos' : nada exato; produtos parecidos (inclusive com erro de digitação) para a IA perguntar "você quis dizer...?"
+ *  - 'nada'      : nada parecido
+ */
 export async function buscarProdutoEstoque(
   sb: SupabaseClient,
   descricao: string,
-  storeId?: string
-): Promise<ProdutoEstoque[]> {
+  storeId?: string,
+  siteUrl?: string | null,
+): Promise<{ resultado: 'encontrado' | 'parecidos' | 'nada'; produtos: ProdutoEstoque[] }> {
   const palavras = descricao.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
-  if (palavras.length === 0) return [];
+  if (palavras.length === 0) return { resultado: 'nada', produtos: [] };
 
-  const filtros = palavras.map((p) => `name.imatch."${accentPattern(p)}"`).join(',');
-
-  let query = sb
-    .from('inventory_products')
-    .select('id, name, stock_current, sale_price, category')
-    .or(filtros)
-    .gt('stock_current', 0);
-
-  if (storeId) query = query.eq('store_id', storeId);
-
-  const { data } = await query.limit(5);
-  return (data as ProdutoEstoque[]) || [];
+  // Só produto ativo, que não é de uso interno e tem estoque
+  const base = () => {
+    let q = sb
+      .from('inventory_products')
+      .select('id, name, site_nome, stock_current, sale_price, promotional_price, category, site_visivel')
+      .eq('active', true)
+      .neq('uso', 'interno')
+      .gt('stock_current', 0);
+    if (storeId) q = q.eq('store_id', storeId);
+    return q;
+  };
+  // 1º: nome com TODAS as palavras ("tapete gol" não traz qualquer coisa com "gol");
+  // se não achar nada, qualquer palavra (a IA mostra e o cliente confirma).
+  let todas = base();
+  for (const p of palavras) todas = todas.filter('name', 'imatch', accentPattern(p));
+  let { data } = await todas.limit(5);
+  let resultado: 'encontrado' | 'parecidos' | 'nada' = data?.length ? 'encontrado' : 'nada';
+  if (!data?.length && storeId) {
+    // Parecidos por semelhança de texto (pega erro de digitação). Migração 20261208002.
+    const { data: par, error } = await sb.rpc('loja_produtos_parecidos', { p_store_id: storeId, p_texto: descricao, p_limite: 5 });
+    if (error) {
+      console.error('❌ loja_produtos_parecidos:', error.message);
+      ({ data } = await base().or(palavras.map((p) => `name.imatch."${accentPattern(p)}"`).join(',')).limit(5));
+    } else {
+      // deno-lint-ignore no-explicit-any
+      data = ((par as any[]) || []).map((p) => ({ ...p, name: p.nome, site_nome: null, stock_current: p.quantidade }));
+    }
+    if (data?.length) resultado = 'parecidos';
+  }
+  const site = (siteUrl || '').replace(/\/+$/, '');
+  // deno-lint-ignore no-explicit-any
+  const produtos = ((data as any[]) || []).map((p) => {
+    const normal = p.sale_price != null ? Number(p.sale_price) : null;
+    const promo = p.promotional_price != null ? Number(p.promotional_price) : null;
+    const temPromo = normal != null && promo != null && promo > 0 && promo < normal;
+    const r: ProdutoEstoque = {
+      id: p.id,
+      nome: (p.site_nome && String(p.site_nome).trim()) || p.name,
+      quantidade: Number(p.stock_current) || 0,
+      preco: temPromo ? promo : (normal && normal > 0 ? normal : null),
+      categoria: p.category ?? null,
+    };
+    if (temPromo) r.preco_sem_promocao = normal!;
+    if (site && p.site_visivel && r.preco) r.link_site = `${site}/#produto=${p.id}`;
+    return r;
+  });
+  return { resultado, produtos };
 }
 
 export async function buscarHistoricoBalcao(
@@ -611,12 +671,13 @@ export interface StoreInfo {
   boleto_notify_phone_1: string | null;
   boleto_notify_phone_2: string | null;
   tem_estoque: boolean;
+  vehicle_type: string | null;      // 'moto' | 'carro' | 'ambos' (Configurações)
 }
 
 export async function buscarStoreSettings(sb: SupabaseClient, storeId?: string): Promise<StoreInfo> {
   let query = sb
     .from('store_settings')
-    .select('id, company_name, store_address, store_phone, opening_hours, payment_methods, ai_notes, max_agendamentos_dia, max_por_horario, google_maps_url, asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente, boleto_notify_phone_1, boleto_notify_phone_2, ai_stock_search_enabled');
+    .select('id, company_name, store_address, store_phone, opening_hours, payment_methods, ai_notes, max_agendamentos_dia, max_por_horario, google_maps_url, asaas_api_key, asaas_api_key_servicos, asaas_notificar_cliente, boleto_notify_phone_1, boleto_notify_phone_2, ai_stock_search_enabled, vehicle_type');
 
   if (storeId) {
     query = query.eq('id', storeId);
@@ -666,6 +727,7 @@ export async function buscarStoreSettings(sb: SupabaseClient, storeId?: string):
     boleto_notify_phone_1: d?.boleto_notify_phone_1 || null,
     boleto_notify_phone_2: d?.boleto_notify_phone_2 || null,
     tem_estoque: temEstoque,
+    vehicle_type: d?.vehicle_type || null,
   };
 }
 
