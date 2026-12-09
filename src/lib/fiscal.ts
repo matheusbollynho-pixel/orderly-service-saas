@@ -27,6 +27,7 @@ export interface NotaFiscal {
   cancelada_em: string | null;
   cancel_motivo: string | null;
   created_at: string;
+  updated_at?: string | null;
   destinatario_nome?: string | null;
   cce_quantidade?: number;
   cce_ultima?: string | null;

@@ -24,6 +24,15 @@ export function cpfValido(v: string | null | undefined): boolean {
   return dv(d.slice(0, 9), 10) === Number(d[9]) && dv(d.slice(0, 10), 11) === Number(d[10]);
 }
 
+/**
+ * CPF/CNPJ que vale mostrar na tela da nota. 000.000.000-00 (ou qualquer número com todos os dígitos iguais)
+ * é "sem documento": a nota saiu sem destinatário, então a tela mostra como "sem CPF".
+ */
+export function docDaNota(v: string | null | undefined): string | null {
+  const d = digitos(v);
+  return d && !/^(\d)\1+$/.test(d) ? d : null;
+}
+
 /** Para a OS: CPF válido OU o 000.000.000-00 de quem não tem documento */
 export function cpfAceitoNaOS(v: string | null | undefined): boolean {
   return cpfValido(v) || cpfSemDocumento(v);

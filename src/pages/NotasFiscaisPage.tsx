@@ -16,6 +16,7 @@ import { deIso, iso, problemaNoPeriodo, type Periodo } from '@/lib/periodo';
 import { BarraPeriodo, usePeriodo } from '@/components/relatorios/BarraPeriodo';
 import { baixarPlanilha } from '@/lib/planilha';
 import { fmtCpf } from '@/lib/precoCliente';
+import { docDaNota } from '@/lib/documento';
 import { NumerosParaInutilizar } from '@/components/fiscal/Inutilizacao';
 import { AvisoCertificado } from '@/components/fiscal/AvisoCertificado';
 import { NovaNfe } from '@/components/fiscal/NovaNfe';
@@ -109,6 +110,26 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
   const totalAut = autorizadas.filter((n) => n.origem !== 'devolucao').reduce((s, n) => s + (Number(n.valor) || 0), 0);
   const problemas = notas.filter((n) => FILTROS[2].vale(n.status));
 
+  // Nota "processando" (emissão ou cancelamento): a Spedy não avisa o sistema quando a SEFAZ responde.
+  // Consulta sozinha a cada 5 s (até 2 min), igual à tela da venda, para o "Cancelada" aparecer sem clicar.
+  // Só nota mexida nos últimos 10 min: pendência antiga fica no botão "Consultar status".
+  const pendentes = notas
+    .filter((n) => n.fornecedor_nota_id && emAndamento(n.status)
+      && Date.now() - new Date(n.updated_at ?? n.created_at).getTime() < 10 * 60 * 1000)
+    .map((n) => n.id).join(',');
+  useEffect(() => {
+    if (!pendentes) return;
+    let vezes = 0;
+    const t = setInterval(async () => {
+      vezes += 1;
+      if (vezes > 24) { clearInterval(t); return; }
+      await Promise.all(pendentes.split(',').map((id) => chamarFiscal({ acao: 'atualizar', nota_id: id }).catch(() => null)));
+      qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
+      qc.invalidateQueries({ queryKey: ['nota-venda'] });
+    }, 5000);
+    return () => clearInterval(t);
+  }, [pendentes, qc]);
+
   const acao = async (n: NotaFiscal, corpo: Record<string, unknown>, ok: string) => {
     setOcupada(n.id);
     try {
@@ -187,7 +208,7 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
             <Button size="sm" variant="outline" className="h-7 text-xs" disabled={visiveis.length === 0}
               onClick={() => baixarPlanilha(`notas-fiscais-${atual.ini}-a-${atual.fim}`,
                 ['Data', 'Tipo', 'Número', 'Série', 'Status', 'Valor', 'CPF/CNPJ cliente', 'Chave de acesso', 'Motivo'],
-                visiveis.map((n) => [dataHora(n.created_at), NOME_MODELO[n.modelo], n.numero ?? '', n.serie ?? '', STATUS_NOTA[n.status]?.nome ?? n.status, Number(n.valor) || 0, fmtCpf(n.cpf_cnpj_cliente ?? '') || '', n.chave ?? '', n.cancel_motivo || n.motivo || '']))}>
+                visiveis.map((n) => [dataHora(n.created_at), NOME_MODELO[n.modelo], n.numero ?? '', n.serie ?? '', STATUS_NOTA[n.status]?.nome ?? n.status, Number(n.valor) || 0, fmtCpf(docDaNota(n.cpf_cnpj_cliente)) || '', n.chave ?? '', n.cancel_motivo || n.motivo || '']))}>
               Baixar planilha
             </Button>
           </div>
@@ -210,7 +231,7 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
                           {n.origem === 'devolucao' ? 'NF-e de devolução' : NOME_MODELO[n.modelo]}{n.numero ? ` nº ${n.numero}` : ''}{n.serie ? <span className="text-xs text-muted-foreground"> · série {n.serie}</span> : null}
                         </p>
                         <p className="text-[11px] text-muted-foreground">
-                          {dataHora(n.created_at)}{n.destinatario_nome ? ` · ${n.destinatario_nome}` : ''}{n.cpf_cnpj_cliente ? ` · ${fmtCpf(n.cpf_cnpj_cliente)}` : ' · sem CPF'}{n.origem === 'site' ? ' · venda online' : n.origem === 'manual' ? ' · avulsa' : n.origem === 'fiado' ? ' · pagamento de fiado' : n.origem === 'devolucao' ? ' · entrada (cliente devolveu)' : ''}
+                          {dataHora(n.created_at)}{n.destinatario_nome ? ` · ${n.destinatario_nome}` : ''}{docDaNota(n.cpf_cnpj_cliente) ? ` · ${fmtCpf(docDaNota(n.cpf_cnpj_cliente))}` : ' · sem CPF'}{n.origem === 'site' ? ' · venda online' : n.origem === 'manual' ? ' · avulsa' : n.origem === 'fiado' ? ' · pagamento de fiado' : n.origem === 'devolucao' ? ' · entrada (cliente devolveu)' : ''}
                         </p>
                       </div>
                       <div className="text-right">

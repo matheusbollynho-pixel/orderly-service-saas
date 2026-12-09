@@ -9,6 +9,7 @@ import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fmtCpf } from '@/lib/precoCliente';
+import { docDaNota } from '@/lib/documento';
 import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, type NotaFiscal, abrirPdf, enviarNotaWhatsApp } from '@/lib/fiscal';
 import { NovaNfe } from './NovaNfe';
 
@@ -134,7 +135,7 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
             <div className="text-sm">
               <span className={`font-semibold ${st.cor}`}>{st.nome}</span>
               {nota.numero ? <span className="text-muted-foreground"> · {SIGLA_MODELO[nota.modelo]} nº {nota.numero}</span> : nota.modelo === 'nfe' ? <span className="text-muted-foreground"> · NF-e</span> : null}
-              {nota.cpf_cnpj_cliente ? <span className="text-muted-foreground"> · {fmtCpf(nota.cpf_cnpj_cliente)}</span> : null}
+              {docDaNota(nota.cpf_cnpj_cliente) ? <span className="text-muted-foreground"> · {fmtCpf(docDaNota(nota.cpf_cnpj_cliente))}</span> : null}
               {(nota.status !== 'autorizada' || nota.motivo) && (nota.motivo || nota.cancel_motivo) && (
                 <p className={`mt-1 rounded-md px-2 py-1 text-[11px] ${nota.status === 'cancelada' ? 'bg-muted text-muted-foreground' : nota.status === 'autorizada' ? 'bg-amber-500/10 text-amber-600' : 'bg-red-500/10 text-red-500'}`}>
                   {nota.status === 'cancelada' ? `Cancelada: ${nota.cancel_motivo ?? ''}` : nota.motivo}
