@@ -2,9 +2,10 @@
 // (vínculo já salvo, código de barras ou escolha manual) ou cadastra novo, e dá entrada de uma vez
 // pela função importar_nfe (tudo ou nada; a mesma nota não entra duas vezes).
 import { useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { FileUp, Loader2, Package } from 'lucide-react';
+import { AlertTriangle, FileUp, Loader2, Package } from 'lucide-react';
+import { formatarNcm } from './RevisarNcmDialog';
 import { supabase } from '@/integrations/supabase/client';
 import type { InventoryProduct } from '@/hooks/useInventory';
 import { custoUnitario, fiscalSugerido, lerNfe, type ItemNfe, type NotaNfe } from '@/lib/nfe';
@@ -21,6 +22,13 @@ const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', curren
 const dataBR = (d: string | null) => (d ? new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-BR') : '');
 const fmtQtd = (v: number) => Number(v.toFixed(3)).toLocaleString('pt-BR');
 const r2 = (v: number) => Math.round(v * 100) / 100;
+const digitos = (v: unknown) => String(v ?? '').replace(/\D/g, '');
+// NCM do cadastro diferente do que veio na nota do fornecedor (o banco só completa NCM vazio, então um código
+// errado como 0102.39.19 nunca seria corrigido pela nota). 0000.00.00 conta como diferente e já vem marcado.
+const ncmDiferente = (p: Prod | null | undefined, it: ItemNfe) => {
+  const nota = digitos(it.ncm); const cad = digitos((p as { ncm?: string | null } | null | undefined)?.ncm);
+  return !!p && nota.length === 8 && cad !== '' && cad !== nota ? { cad, nota, zerado: /^0+$/.test(cad) } : null;
+};
 type Prod = InventoryProduct & { controla_validade?: boolean | null };
 
 interface Linha {
@@ -34,6 +42,7 @@ interface Linha {
   venda: string;
   validade: string; // produto com validade e nota sem lote
   busca: string;
+  usarNcmNota?: boolean; // trocar o NCM do cadastro pelo da nota (vazio = padrão: só se o cadastro for 0000.00.00)
 }
 
 interface Props {
@@ -62,6 +71,26 @@ export function EntradaXml({ open, onClose, products, usaAlmox, equipe }: Props)
 
   const porId = useMemo(() => new Map((products as Prod[]).map((p) => [p.id, p])), [products]);
   const fecharTudo = () => { setNota(null); setLinhas([]); setJaLancada(null); setAberto(null); setQuem(''); onClose(); };
+
+  // Descrição oficial dos NCMs que divergem (nota x cadastro), para o funcionário ver o que cada código é
+  const codigosDivergentes = [...new Set(linhas.flatMap((l) => {
+    const d = l.acao === 'vincular' ? ncmDiferente(l.productId ? porId.get(l.productId) : null, l.it) : null;
+    return d ? [d.cad, d.nota] : [];
+  }))].sort().join(',');
+  const { data: descNcm } = useQuery({
+    queryKey: ['ncm-oficial-lista', codigosDivergentes],
+    enabled: !!codigosDivergentes,
+    staleTime: 60 * 60_000,
+    queryFn: async () => {
+      const { data } = await db.from('ncm_oficial').select('codigo, descricao_completa').in('codigo', codigosDivergentes.split(','));
+      return new Map(((data ?? []) as { codigo: string; descricao_completa: string }[]).map((o) => [o.codigo, (([p]) => (p.length > 70 ? `${p.slice(0, 70)}…` : p))(o.descricao_completa.split(' › '))]));
+    },
+  });
+  const oQueE = (c: string) => (/^0+$/.test(c) ? 'sem NCM' : descNcm?.get(c) ?? (descNcm ? 'não existe na tabela oficial' : ''));
+  const trocaNcm = (l: Linha) => {
+    const d = l.acao === 'vincular' ? ncmDiferente(l.productId ? porId.get(l.productId) : null, l.it) : null;
+    return d && (l.usarNcmNota ?? d.zerado) ? d.nota : null;
+  };
 
   const custoDe = (l: Linha) => custoUnitario(l.it, parseFloat(l.fator.replace(',', '.')) || 1, somarImpostos);
   const vendaSugerida = (custo: number, m = margem) => r2(custo * (1 + (parseFloat(m.replace(',', '.')) || 0) / 100));
@@ -153,6 +182,14 @@ export function EntradaXml({ open, onClose, products, usaAlmox, equipe }: Props)
     });
     setSalvando(false);
     if (error) { toast.error(error.message); return; }
+    // Produtos em que o funcionário pediu para trocar o NCM pelo da nota (depois da entrada, que já deu certo)
+    const trocas = new Map<string, string[]>();
+    for (const l of validos) { const n = trocaNcm(l); if (n && l.productId) trocas.set(n, [...(trocas.get(n) ?? []), l.productId]); }
+    for (const [n, ids] of trocas) {
+      const { error: e2 } = await db.from('inventory_products').update({ ncm: n }).in('id', ids);
+      if (e2) toast.error(`A entrada foi feita, mas não troquei o NCM para ${formatarNcm(n)}: ${e2.message}`);
+    }
+    if (trocas.size) qc.invalidateQueries({ queryKey: ['ncm-revisao'] });
     for (const k of ['inventory-products', 'inventory-movements', 'inventory-lotes']) qc.invalidateQueries({ queryKey: [k] });
     toast.success(`Entrada feita: ${data.itens} item(ns)${data.produtos_novos ? `, ${data.produtos_novos} produto(s) novo(s)` : ''}.`);
     fecharTudo();
@@ -320,6 +357,21 @@ export function EntradaXml({ open, onClose, products, usaAlmox, equipe }: Props)
                             `CSOSN ${fiscalSugerido(l.it).csosn}`, `CFOP ${fiscalSugerido(l.it).cfop}${l.it.comSt ? ' (veio com ST)' : ''}`].filter(Boolean).join(' · ')}
                           {l.acao === 'vincular' ? ' — completa só o que estiver vazio no produto' : ''}
                         </p>
+                        {(() => {
+                          const d = l.acao === 'vincular' ? ncmDiferente(p, l.it) : null;
+                          if (!d) return null;
+                          const marcado = l.usarNcmNota ?? d.zerado;
+                          return (
+                            <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] cursor-pointer">
+                              <input type="checkbox" className="mt-0.5" checked={marcado} onChange={(e) => mudar(i, { usarNcmNota: e.target.checked })} />
+                              <span>
+                                <span className="font-semibold text-amber-600 inline-flex items-center gap-1"><AlertTriangle className="h-3 w-3" /> NCM diferente.</span>{' '}
+                                Cadastro: <b>{formatarNcm(d.cad)}</b>{oQueE(d.cad) ? ` (${oQueE(d.cad)})` : ''} · Nota do fornecedor: <b>{formatarNcm(d.nota)}</b>{oQueE(d.nota) ? ` (${oQueE(d.nota)})` : ''}.
+                                {' '}Marque para usar o da nota no produto.
+                              </span>
+                            </label>
+                          );
+                        })()}
                         {l.it.lotes.length > 0 && (
                           <p className="text-[11px] text-muted-foreground">
                             Lotes: {l.it.lotes.map((x) => `${x.numero || 'sem nº'} (${fmtQtd(x.quantidade * fator)}${x.validade ? `, vence ${dataBR(x.validade)}` : ''})`).join(' · ')}
