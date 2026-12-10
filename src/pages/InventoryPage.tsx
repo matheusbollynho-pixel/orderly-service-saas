@@ -25,7 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { Boxes, FileUp, Globe,
+import { Boxes, FileCheck2, FileUp, Globe,
   Package,
   Plus,
   Search,
@@ -53,6 +53,7 @@ import { EntradaXml } from '@/components/estoque/EntradaXml';
 import { AbaAlmoxarifado } from '@/components/estoque/AbaAlmoxarifado';
 import { KitDialog } from '@/components/estoque/KitDialog';
 import { CategoriasSiteDialog } from '@/components/estoque/CategoriasSiteDialog';
+import { RevisarNcmDialog, useNcmRevisao } from '@/components/estoque/RevisarNcmDialog';
 import { SecaoLojaOnline, type CamposLojaOnline } from '@/components/estoque/SecaoLojaOnline';
 import { BarraLojaOnline, passaFiltroSite, type FiltroSite } from '@/components/estoque/LojaOnlineLote';
 import { useLojaOnlineAtiva } from '@/hooks/useLojaOnline';
@@ -862,6 +863,9 @@ export default function InventoryPage() {
   }, [atendentes, mechanics, eu]);
   const [search, setSearch] = useState('');
   const [xmlOpen, setXmlOpen] = useState(false);
+  const fiscalAtivo = !!(lojaCfg as { fiscal_ativo?: boolean } | null)?.fiscal_ativo;
+  const [revisarNcmAberto, setRevisarNcmAberto] = useState(false);
+  const { data: revisaoNcm = [] } = useNcmRevisao(fiscalAtivo);
   const [kitAberto, setKitAberto] = useState<InventoryProduct | 'novo' | null>(null);
   const [categoriasSiteAberto, setCategoriasSiteAberto] = useState(false);
   const { data: lojaOnline = false } = useLojaOnlineAtiva();
@@ -972,6 +976,12 @@ export default function InventoryPage() {
               <Globe className="h-4 w-4 mr-1" /> Categorias do site
             </Button>
           )}
+          {fiscalAtivo && (
+            <Button size="sm" variant="outline" onClick={() => setRevisarNcmAberto(true)}>
+              <FileCheck2 className="h-4 w-4 mr-1" /> Revisar NCM
+              {revisaoNcm.length > 0 && <Badge variant="destructive" className="ml-1.5 h-5 px-1.5 text-[10px]">{revisaoNcm.length}</Badge>}
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => setXmlOpen(true)}>
             <FileUp className="h-4 w-4 mr-1" /> Entrada por XML
           </Button>
@@ -984,6 +994,7 @@ export default function InventoryPage() {
         </div>
       </div>
       <EntradaXml open={xmlOpen} onClose={() => setXmlOpen(false)} products={products} usaAlmox={usaAlmox} equipe={equipe} />
+      {fiscalAtivo && <RevisarNcmDialog open={revisarNcmAberto} onClose={() => setRevisarNcmAberto(false)} />}
       <CategoriasSiteDialog open={categoriasSiteAberto} onClose={() => setCategoriasSiteAberto(false)} />
       <KitDialog open={!!kitAberto} kit={kitAberto === 'novo' ? null : kitAberto} products={products} onClose={() => setKitAberto(null)} />
 

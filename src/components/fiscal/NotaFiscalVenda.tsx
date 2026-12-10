@@ -12,6 +12,7 @@ import { fmtCpf } from '@/lib/precoCliente';
 import { docDaNota } from '@/lib/documento';
 import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, type NotaFiscal, abrirPdf, enviarNotaWhatsApp } from '@/lib/fiscal';
 import { NovaNfe } from './NovaNfe';
+import { AvisoNcmDaVenda } from '@/components/estoque/RevisarNcmDialog';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -22,7 +23,9 @@ export function useNotaDaVenda(balcaoOrderId: string, ativo: boolean, coluna: 'b
   const qc = useQueryClient();
   useEffect(() => {
     if (!ativo) return;
-    const canal = supabase.channel(`nota-venda-${balcaoOrderId}`)
+    // Nome único por uso: a venda abre este hook 2 vezes (detalhe + bloco da nota) e o Supabase reaproveita
+    // canal de mesmo nome; o segundo .on() depois do subscribe() derruba a tela nas versões novas do cliente.
+    const canal = supabase.channel(`nota-venda-${balcaoOrderId}-${Math.random().toString(36).slice(2, 8)}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'notas_fiscais', filter: `${coluna}=eq.${balcaoOrderId}` },
         () => qc.invalidateQueries({ queryKey: ['nota-venda', balcaoOrderId] }))
       .subscribe();
@@ -161,6 +164,8 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
           )}
           {podeEmitir && (
             <div className="space-y-1.5">
+              <AvisoNcmDaVenda balcaoOrderId={balcaoOrderId} orderId={ehOs ? orderId : undefined}
+                ncmPadrao={(settings as { fiscal_ncm_padrao?: string | null } | null)?.fiscal_ncm_padrao} />
               <Input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF/CNPJ na nota (opcional)" className="h-9 text-sm" inputMode="numeric" />
               <Button type="button" className="w-full h-9 gap-1.5 text-sm" disabled={enviando} onClick={emitir}>
                 {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
