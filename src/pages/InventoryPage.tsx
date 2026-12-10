@@ -54,6 +54,7 @@ import { AbaAlmoxarifado } from '@/components/estoque/AbaAlmoxarifado';
 import { KitDialog } from '@/components/estoque/KitDialog';
 import { CategoriasSiteDialog } from '@/components/estoque/CategoriasSiteDialog';
 import { RevisarNcmDialog, useNcmRevisao } from '@/components/estoque/RevisarNcmDialog';
+import { InfoNcm } from '@/components/estoque/InfoNcm';
 import { SecaoLojaOnline, type CamposLojaOnline } from '@/components/estoque/SecaoLojaOnline';
 import { BarraLojaOnline, passaFiltroSite, type FiltroSite } from '@/components/estoque/LojaOnlineLote';
 import { useLojaOnlineAtiva } from '@/hooks/useLojaOnline';
@@ -566,6 +567,9 @@ function ProductFormDialog({ open, product, isEditing, isSaving, usaAlmox, onCha
                     <SelectItem value="8">8 - Nacional, mais de 70% importado</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+              <div className="col-span-3 -mt-1">
+                <InfoNcm ncm={extra.ncm} nome={product.name} productId={(product as { id?: string }).id} onUsar={(c) => onChange('ncm', c)} />
               </div>
               <div>
                 <Label>CSOSN / CST ICMS</Label>
