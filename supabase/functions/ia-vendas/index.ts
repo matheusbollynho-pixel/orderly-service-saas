@@ -127,14 +127,19 @@ async function callClaude(messages: { role: string; content: string }[]): Promis
       'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify({
-      model: 'claude-haiku-4-5-20251001',
-      max_tokens: 512,
+      // Haiku 5.5 pensa por padrão e o pensamento conta no max_tokens (por isso 2048)
+      model: 'claude-haiku-5-5',
+      max_tokens: 2048,
+      output_config: { effort: 'low' },
       system: SYSTEM_PROMPT,
       messages,
     }),
   });
   const data = await res.json();
-  return data.content?.[0]?.text || 'Desculpe, tive um problema. Tente novamente em instantes.';
+  // A resposta pode começar com bloco de pensamento: pega só os blocos de texto
+  const texto = ((data.content ?? []) as { type: string; text?: string }[])
+    .filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n').trim();
+  return texto || 'Desculpe, tive um problema. Tente novamente em instantes.';
 }
 
 // Normaliza telefone para comparação (remove 55, mantém DDD+número = 11 dígitos)

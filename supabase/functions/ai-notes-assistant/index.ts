@@ -104,7 +104,9 @@ Não inclua essa linha se ainda estiver só conversando, perguntando algo, ou re
     { role: 'user', content: message },
   ]
 
-  const model = 'claude-haiku-4-5-20251001'
+  // Haiku 5.5 pensa antes de responder (adaptive, padrão). O pensamento conta no
+  // max_tokens, por isso 2048; effort low porque é um chat curto de configuração.
+  const model = 'claude-haiku-5-5'
 
   try {
     const response = await fetch('https://api.anthropic.com/v1/messages', {
@@ -116,7 +118,8 @@ Não inclua essa linha se ainda estiver só conversando, perguntando algo, ou re
       },
       body: JSON.stringify({
         model,
-        max_tokens: 512,
+        max_tokens: 2048,
+        output_config: { effort: 'low' },
         system: systemPrompt,
         messages,
       }),
@@ -136,7 +139,13 @@ Não inclua essa linha se ainda estiver só conversando, perguntando algo, ou re
       outputTokens: result.usage?.output_tokens ?? 0,
     })
 
-    const rawText: string = result.content?.[0]?.text ?? ''
+    // A resposta pode começar com bloco de pensamento: pega só os blocos de texto
+    const rawText: string = ((result.content ?? []) as { type: string; text?: string }[])
+      .filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n').trim()
+    if (!rawText) {
+      console.error('Resposta sem texto, stop_reason:', result.stop_reason)
+      return json({ error: 'A IA não conseguiu responder agora. Tente de novo.' }, 502)
+    }
 
     // Extrai a linha "SUGESTAO: ..." do final, se houver, separando do texto exibido.
     const lines = rawText.split('\n')
