@@ -2,7 +2,7 @@
 // store_settings.ia_desligadas guarda os ids DESLIGADOS (vazio = tudo ligado).
 // O atendimento no WhatsApp usa o campo antigo ai_enabled (não entra em ia_desligadas).
 
-export type IaId = 'atendimento' | 'aniversario' | 'financeiro' | 'produto' | 'cotacao'
+export type IaId = 'atendimento' | 'aniversario' | 'financeiro' | 'contabilidade' | 'produto' | 'cotacao'
 
 export type CategoriaIa = 'Atendimento' | 'Financeiro' | 'Estoque e compras'
 
@@ -44,6 +44,13 @@ export const IAS: IaCatalogo[] = [
     desligada: 'O botão "Pergunte ao financeiro" some dos Relatórios.',
     onde: 'Relatórios',
     funcoes: ['financeiro-perguntar'],
+  },
+  {
+    id: 'contabilidade', nome: 'IA de contabilidade', categoria: 'Financeiro',
+    oQueFaz: 'Separa as saídas do caixa por tipo de despesa (aluguel, funcionários, peças...) e monta o resultado do mês. Você confirma cada uma.',
+    desligada: 'O resultado do mês continua, mas a categoria de cada saída é escolhida à mão.',
+    onde: 'Relatórios › Resultado',
+    funcoes: ['contabil-classificar'],
   },
   {
     id: 'produto', nome: 'Preencher produto com IA', categoria: 'Estoque e compras',

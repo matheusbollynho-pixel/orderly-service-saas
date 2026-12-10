@@ -1,4 +1,4 @@
-// Relatórios: Resumo · Vendas · Oficina · Clientes · Equipe · Estoque · Vencimentos · Pagamentos.
+// Relatórios: Resumo · Resultado (DRE, 10/12) · Vendas · Oficina · Clientes · Equipe · Estoque · Vencimentos · Pagamentos.
 // Limpeza 24/11: saiu o Resumo antigo (só somava serviços; o novo bate com o Caixa) e a aba Peças
 // (peças por mecânico estão em Equipe → Por mecânico; mais vendidos em Vendas e em Estoque → ABC).
 // Comissões, Mecânicos e Balcão viraram a aba Equipe. Pagamentos continua: lança/edita/exclui pagamento de OS.
@@ -10,6 +10,7 @@ import { MechanicDetailReport } from './MechanicDetailReport';
 import { BalcaoCommissionReport } from './BalcaoCommissionReport';
 import { PaymentsTab } from '@/components/PaymentsTab';
 import ResumoV2 from '@/components/relatorios/ResumoV2';
+import ResultadoMes from '@/components/relatorios/ResultadoMes';
 import PagamentosEquipe from '@/components/equipe/PagamentosEquipe';
 import RelatoriosEstoque from '@/components/relatorios/RelatoriosEstoque';
 import Vencimentos from '@/components/relatorios/Vencimentos';
@@ -21,7 +22,7 @@ import HistoricoAcoes from '@/components/relatorios/HistoricoAcoes';
 import { useStore } from '@/contexts/StoreContext';
 
 type Period = 'week' | 'month' | 'all';
-type Aba = 'resumo' | 'vendas' | 'oficina' | 'nfse' | 'clientes' | 'equipe' | 'estoque' | 'vencimentos' | 'pagamentos' | 'historico';
+type Aba = 'resumo' | 'resultado' | 'vendas' | 'oficina' | 'nfse' | 'clientes' | 'equipe' | 'estoque' | 'vencimentos' | 'pagamentos' | 'historico';
 type ParteEquipe = 'comissoes' | 'mecanicos' | 'balcao';
 
 interface ReportsPageProps {
@@ -33,6 +34,7 @@ interface ReportsPageProps {
 
 const ABAS: { id: Aba; nome: string }[] = [
   { id: 'resumo', nome: 'Resumo' },
+  { id: 'resultado', nome: 'Resultado' },
   { id: 'vendas', nome: 'Vendas' },
   { id: 'oficina', nome: 'Oficina' },
   { id: 'nfse', nome: 'Notas de serviço' },
@@ -75,6 +77,7 @@ export function ReportsPage({ onOpenOrder, onOpenBalcaoOrder, onOpenCaixa }: Rep
         </TabsList>
 
         <TabsContent value="resumo"><ResumoV2 onOpenCaixa={onOpenCaixa} /></TabsContent>
+        <TabsContent value="resultado"><ResultadoMes /></TabsContent>
         <TabsContent value="vendas"><RelatorioVendas /></TabsContent>
         <TabsContent value="oficina"><RelatorioOficina onOpenOrder={onOpenOrder} /></TabsContent>
         <TabsContent value="nfse"><RelatorioNfse onOpenOrder={onOpenOrder} /></TabsContent>

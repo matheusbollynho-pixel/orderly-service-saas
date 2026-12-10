@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Bot, Cake, ChartColumn, Lock, Package, ReceiptText, Sparkles, Star } from 'lucide-react';
+import { Bot, Cake, Calculator, ChartColumn, Lock, Package, ReceiptText, Sparkles, Star } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -19,7 +19,7 @@ import { PLAN_BUDGET_BRL, USD_TO_BRL } from '../../../supabase/functions/_shared
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
-const ICONE: Record<IaId, typeof Bot> = { atendimento: Bot, aniversario: Cake, financeiro: ChartColumn, produto: Package, cotacao: ReceiptText };
+const ICONE: Record<IaId, typeof Bot> = { atendimento: Bot, aniversario: Cake, financeiro: ChartColumn, contabilidade: Calculator, produto: Package, cotacao: ReceiptText };
 
 function Chave({ ligada, onClick, disabled, titulo }: { ligada: boolean; onClick: () => void; disabled?: boolean; titulo: string }) {
   return (
