@@ -2,7 +2,7 @@
 // POST { pergunta, historico?: [{ role, content }] } com o login do usuário.
 // Loja e permissão vêm do banco (quem vê Relatórios). Custo: orçamento de IA do plano (checkAiBudget).
 // A pergunta e a resposta ficam guardadas em financeiro_conversa (cada pessoa vê só a sua, 1 ano).
-import Anthropic from 'npm:@anthropic-ai/sdk@^1'
+import Anthropic from 'npm:@anthropic-ai/sdk@1.8.0'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { checkAiBudget, logAiUsage } from '../_shared/aiUsage.ts'
 import { hojeLoja, type DadosFinanceiro } from '../_shared/financeiro/mensagem.ts'
@@ -106,8 +106,9 @@ Deno.serve(async (req) => {
   } catch (e) {
     if (e instanceof Anthropic.RateLimitError) return erro('A IA está ocupada agora. Tente de novo em 1 minuto.', 429)
     if (e instanceof Anthropic.APIError) {
-      console.error('financeiro-perguntar: erro da IA', e.status, e.message)
-      return erro('A IA não respondeu agora. Tente de novo em instantes.', 502)
+      console.error('financeiro-perguntar: erro da IA', e.constructor.name, e.status, e.message)
+      // codigo/detalhe: só para diagnóstico (a tela mostra apenas 'error'); a mensagem da API não tem chave nem dado da loja
+      return resp({ error: 'A IA não respondeu agora. Tente de novo em instantes.', codigo: e.status ?? e.constructor.name, detalhe: String(e.message).slice(0, 300) }, 502)
     }
     console.error('financeiro-perguntar:', e)
     return erro('Não consegui montar a resposta. Tente de novo.', 500)
