@@ -99,8 +99,18 @@ export function montarResultadoMensal(x: Resultado, anterior: Resultado | null, 
   if (x.margemPct !== null && x.resultado > 0) linhaRes += ` (${x.margemPct}% do que vendeu)`
   L.push('', linhaRes)
   if (anterior && Math.abs(anterior.resultado) >= 0.01) {
-    const p = Math.round(((x.resultado - anterior.resultado) / Math.abs(anterior.resultado)) * 100)
-    L.push(`Mês anterior: ${brlMsg(anterior.resultado)}${p === 0 ? ' (igual)' : ` (${p > 0 ? '+' : '−'}${Math.abs(p)}%)`}`)
+    const dif = r2(x.resultado - anterior.resultado)
+    let comp: string
+    if (Math.abs(dif) < 0.01) comp = 'igual'
+    else if (x.resultado > 0 && anterior.resultado > 0) {
+      // Dois meses com sobra: % faz sentido
+      const p = Math.round((dif / anterior.resultado) * 100)
+      comp = p === 0 ? 'quase igual' : `${p > 0 ? '+' : '−'}${Math.abs(p)}%`
+    } else {
+      // Prejuízo em algum dos meses: % com base negativa confunde, mostra em reais
+      comp = `${dif > 0 ? 'melhorou' : 'piorou'} ${brlMsg(Math.abs(dif))}`
+    }
+    L.push(`Mês anterior: ${brlMsg(anterior.resultado)} (${comp})`)
   }
 
   const fora = x.fora.map((f) => `${f.nome.toLowerCase()} ${brlMsg(f.valor)}`)

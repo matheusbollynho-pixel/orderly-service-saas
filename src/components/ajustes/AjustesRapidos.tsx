@@ -12,7 +12,7 @@ import { useVehicleLabel } from '@/hooks/useVehicleLabel';
 import { supabase } from '@/integrations/supabase/client';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
-import { hojeLoja, montarResumoFinanceiro, type DadosFinanceiro } from '../../../supabase/functions/_shared/financeiro/mensagem';
+import { HORA_PADRAO, HORAS_RESUMO_DIA, HORAS_RESUMO_MANHA, hojeLoja, montarResumoFinanceiro, type DadosFinanceiro } from '../../../supabase/functions/_shared/financeiro/mensagem';
 import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../../../supabase/functions/_shared/contabilResultado';
 
 type SettingsHook = ReturnType<typeof useStoreSettings>;
@@ -55,19 +55,23 @@ export function AlertasBoletoCard() {
   const [resumoDia, setResumoDia] = useState(false);
   const [resumoSemana, setResumoSemana] = useState(false);
   const [resumoMes, setResumoMes] = useState(false);
+  const [horaDia, setHoraDia] = useState<number>(HORA_PADRAO.diario);
+  const [horaManha, setHoraManha] = useState<number>(HORA_PADRAO.manha);
   const [tituloPrevia, setTituloPrevia] = useState('Exemplo do resumo de hoje');
   const [previa, setPrevia] = useState<string | null>(null);
   const [carregandoPrevia, setCarregandoPrevia] = useState(false);
 
   useEffect(() => {
     if (!settings) return;
-    const s = settings as { alerta_validade_whatsapp?: boolean; financeiro_resumo_diario?: boolean; financeiro_resumo_semanal?: boolean; financeiro_resumo_mensal?: boolean };
+    const s = settings as { alerta_validade_whatsapp?: boolean; financeiro_resumo_diario?: boolean; financeiro_resumo_semanal?: boolean; financeiro_resumo_mensal?: boolean; financeiro_hora_diario?: number | null; financeiro_hora_manha?: number | null };
     setDono(settings.boleto_notify_phone_1 || '');
     setFinanceiro(settings.boleto_notify_phone_2 || '');
     setValidade(s.alerta_validade_whatsapp !== false);
     setResumoDia(!!s.financeiro_resumo_diario);
     setResumoSemana(!!s.financeiro_resumo_semanal);
     setResumoMes(!!s.financeiro_resumo_mensal);
+    setHoraDia(s.financeiro_hora_diario ?? HORA_PADRAO.diario);
+    setHoraManha(s.financeiro_hora_manha ?? HORA_PADRAO.manha);
   }, [settings]);
 
   // Prévia: o mesmo texto que o robô manda, com os números de hoje (não envia nada)
@@ -137,24 +141,41 @@ export function AlertasBoletoCard() {
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5 h-4 w-4" checked={resumoDia} onChange={(e) => setResumoDia(e.target.checked)} />
           <span>
-            Fechamento do dia, às 20h
+            Fechamento do dia, às {horaDia}h
             <span className="block text-xs text-muted-foreground">Quanto vendeu, entrou por forma de pagamento, saiu, lucro das peças e o que precisa de atenção. Dia sem movimento não manda.</span>
           </span>
         </label>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5 h-4 w-4" checked={resumoSemana} onChange={(e) => setResumoSemana(e.target.checked)} />
           <span>
-            Resumo da semana, segunda às 8h
+            Resumo da semana, segunda às {horaManha}h
             <span className="block text-xs text-muted-foreground">A semana passada inteira comparada com a anterior.</span>
           </span>
         </label>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5 h-4 w-4" checked={resumoMes} onChange={(e) => setResumoMes(e.target.checked)} />
           <span>
-            Resultado do mês, dia 1º às 8h
+            Resultado do mês, dia 1º às {horaManha}h
             <span className="block text-xs text-muted-foreground">O mês passado: vendeu, custo das peças, despesas por tipo e quanto sobrou (o mesmo de Relatórios › Resultado).</span>
           </span>
         </label>
+        {resumoDia && (
+          <div className="space-y-1">
+            <Label htmlFor="hora-resumo-dia">Horário do fechamento do dia</Label>
+            <select id="hora-resumo-dia" className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" value={horaDia} onChange={(e) => setHoraDia(Number(e.target.value))}>
+              {HORAS_RESUMO_DIA.map((h) => <option key={h} value={h}>{h}h</option>)}
+            </select>
+            <p className="text-xs text-muted-foreground">Escolha um horário após o fechamento do estabelecimento, para o dia já estar completo.</p>
+          </div>
+        )}
+        {(resumoSemana || resumoMes) && (
+          <div className="space-y-1">
+            <Label htmlFor="hora-resumo-manha">Horário do resumo da semana e do resultado do mês</Label>
+            <select id="hora-resumo-manha" className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" value={horaManha} onChange={(e) => setHoraManha(Number(e.target.value))}>
+              {HORAS_RESUMO_MANHA.map((h) => <option key={h} value={h}>{h}h</option>)}
+            </select>
+          </div>
+        )}
         <Button type="button" variant="outline" size="sm" className="w-full" disabled={carregandoPrevia || !storeId} onClick={verPrevia}>
           {carregandoPrevia ? 'Calculando...' : 'Ver exemplo com os números de hoje'}
         </Button>
@@ -166,6 +187,7 @@ export function AlertasBoletoCard() {
         onClick={() => saveSettings({
           boleto_notify_phone_1: dono || null, boleto_notify_phone_2: financeiro || null, alerta_validade_whatsapp: validade,
           financeiro_resumo_diario: resumoDia, financeiro_resumo_semanal: resumoSemana, financeiro_resumo_mensal: resumoMes,
+          financeiro_hora_diario: horaDia, financeiro_hora_manha: horaManha,
         } as Partial<StoreSettings>)}>
         {saving ? 'Salvando...' : 'Salvar'}
       </Button>

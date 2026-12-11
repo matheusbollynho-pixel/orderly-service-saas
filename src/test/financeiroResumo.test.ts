@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { brl, hojeLoja, montarResumoFinanceiro, periodoDoResumo, variacao, type DadosFinanceiro } from '../../supabase/functions/_shared/financeiro/mensagem';
+import { brl, hojeLoja, horaDeMandar, horaLoja, montarResumoFinanceiro, periodoDoResumo, variacao, type DadosFinanceiro } from '../../supabase/functions/_shared/financeiro/mensagem';
 
 const zero = { caixa: { entradas: 0, saidas: 0, retiradas: 0 }, os: { qtd: 0, total: 0, desconto: 0, a_receber: 0 }, notas: { qtd: 0, total: 0, no_fiado: 0 }, fiado_vencido: { qtd: 0, valor: 0 } };
 const base = (extra: Partial<DadosFinanceiro> = {}): DadosFinanceiro => ({
@@ -79,6 +79,23 @@ describe('resumo financeiro: datas', () => {
   it('hoje no horário de Brasília', () => {
     expect(hojeLoja(Date.parse('2026-11-28T02:30:00Z'))).toBe('2026-11-27');
     expect(hojeLoja(Date.parse('2026-11-28T03:30:00Z'))).toBe('2026-11-28');
+  });
+  it('hora de Brasília e hora de mandar', () => {
+    expect(horaLoja(Date.parse('2026-11-28T02:30:00Z'))).toBe(23);
+    expect(horaLoja(Date.parse('2026-11-28T11:00:00Z'))).toBe(8);
+    // dia: a partir da hora escolhida (padrão 20h)
+    expect(horaDeMandar('diario', '2026-11-27', 19, null)).toBe(false);
+    expect(horaDeMandar('diario', '2026-11-27', 20, null)).toBe(true);
+    expect(horaDeMandar('diario', '2026-11-27', 18, 18)).toBe(true);
+    expect(horaDeMandar('diario', '2026-11-27', 22, 23)).toBe(false);
+    expect(horaDeMandar('diario', '2026-11-27', 23, 21)).toBe(true); // rodada das 21h falhou: 23h ainda manda
+    // semana: só segunda
+    expect(horaDeMandar('semanal', '2026-11-30', 8, null)).toBe(true);
+    expect(horaDeMandar('semanal', '2026-11-30', 7, null)).toBe(false);
+    expect(horaDeMandar('semanal', '2026-11-29', 9, null)).toBe(false); // domingo
+    // mês: só dia 1º
+    expect(horaDeMandar('mensal', '2027-01-01', 10, 10)).toBe(true);
+    expect(horaDeMandar('mensal', '2027-01-02', 10, 10)).toBe(false);
   });
   it('diário = hoje; semanal = segunda a domingo da semana passada', () => {
     expect(periodoDoResumo('diario', '2026-11-27')).toEqual({ ini: '2026-11-27', fim: '2026-11-27' });

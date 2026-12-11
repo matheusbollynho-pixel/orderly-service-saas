@@ -74,6 +74,17 @@ describe('mensagem do mês', () => {
     expect(msg).toContain('61 saídas sem categoria');
   });
 
+  it('comparação com prejuízo sai em reais, não em %', () => {
+    const x = calcularResultado(dre);
+    const mes = mesAnterior('2026-12-01');
+    const msg = (atual: number, antes: number) =>
+      montarResultadoMensal({ ...x, resultado: atual }, { ...x, resultado: antes }, 'L', mes)!;
+    expect(msg(-1091.82, -1680.31)).toContain('Mês anterior: −R$ 1.680,31 (melhorou R$ 588,49)');
+    expect(msg(-500, 1000)).toContain('Mês anterior: R$ 1.000,00 (piorou R$ 1.500,00)');
+    expect(msg(300, -200)).toContain('(melhorou R$ 500,00)');
+    expect(msg(1000, 1000)).toContain('(igual)');
+  });
+
   it('mês sem nada não manda mensagem', () => {
     const vazio = calcularResultado({ ...dre, categorias: [], retiradas: 0, pecas: null,
       resumo: { ...dre.resumo, os: { qtd: 0, total: 0, desconto: 0, a_receber: 0 }, caixa: { entradas: 0, saidas: 0, retiradas: 0 } } });

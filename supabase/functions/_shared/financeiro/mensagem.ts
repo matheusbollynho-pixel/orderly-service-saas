@@ -134,6 +134,25 @@ export function montarResumoFinanceiro(d: DadosFinanceiro, loja: string, tipo: '
 
 /** Hoje no fuso da loja (−03:00), 'AAAA-MM-DD'. */
 export function hojeLoja(agora = Date.now()): string { return new Date(agora - 3 * 3600_000).toISOString().slice(0, 10) }
+/** Hora cheia em Brasília (0 a 23). */
+export function horaLoja(agora = Date.now()): number { return new Date(agora - 3 * 3600_000).getUTCHours() }
+
+/** Horários que o dono escolhe. Dia: depois do fechamento. Semana e mês: de manhã. */
+export const HORAS_RESUMO_DIA = [17, 18, 19, 20, 21, 22, 23]
+export const HORAS_RESUMO_MANHA = [6, 7, 8, 9, 10, 11]
+export const HORA_PADRAO = { diario: 20, manha: 8 } as const
+
+/**
+ * O robô roda de hora em hora. Manda no dia certo (semana: segunda; mês: dia 1º) a partir da hora escolhida.
+ * "A partir de" e não "na hora exata": se uma rodada falhar, a seguinte ainda manda (a marca de envio evita repetir).
+ */
+export function horaDeMandar(tipo: 'diario' | 'semanal' | 'mensal', hoje: string, hora: number, escolhida: number | null | undefined): boolean {
+  const h = escolhida ?? (tipo === 'diario' ? HORA_PADRAO.diario : HORA_PADRAO.manha)
+  if (hora < h) return false
+  if (tipo === 'semanal') return new Date(`${hoje}T12:00:00Z`).getUTCDay() === 1
+  if (tipo === 'mensal') return hoje.endsWith('-01')
+  return true
+}
 const somarDias = (iso: string, dias: number) => new Date(Date.parse(`${iso}T12:00:00Z`) + dias * 86_400_000).toISOString().slice(0, 10)
 
 /** Período do resumo: diário = hoje; semanal = segunda a domingo da semana passada. */

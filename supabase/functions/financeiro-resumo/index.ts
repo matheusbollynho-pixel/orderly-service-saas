@@ -1,12 +1,13 @@
-// Resumo financeiro no WhatsApp do dono. Chamado pelo cron:
-//   { tipo: 'diario' }  → todo dia 20h (Brasília): o dia de hoje
-//   { tipo: 'semanal' } → segunda 8h: a semana passada (segunda a domingo)
-//   { tipo: 'mensal' }  → dia 1º 8h: o resultado do mês passado (vendas − custo − despesas, Relatórios › Resultado)
+// Resumo financeiro no WhatsApp do dono. O cron chama de hora em hora e cada loja recebe na hora que escolheu
+// (Brasília; padrão 20h para o dia e 8h para semana/mês — ver horaDeMandar):
+//   { tipo: 'diario' }  → o dia de hoje (hora: financeiro_hora_diario)
+//   { tipo: 'semanal' } → segunda: a semana passada, segunda a domingo (hora: financeiro_hora_manha)
+//   { tipo: 'mensal' }  → dia 1º: o resultado do mês passado (vendas − custo − despesas, Relatórios › Resultado) (hora: financeiro_hora_manha)
 // Só lojas com o resumo ligado, número do dono cadastrado e WhatsApp conectado. Uma mensagem por loja,
 // marcada antes de enviar (cron repetido não duplica). Sem movimento e sem alerta = não manda nada.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { sendWhatsAppText, normalizeBrPhone, type StoreWhatsAppConfig } from '../_shared/whatsapp.ts'
-import { hojeLoja, montarResumoFinanceiro, periodoDoResumo, type DadosFinanceiro } from '../_shared/financeiro/mensagem.ts'
+import { hojeLoja, horaDeMandar, horaLoja, montarResumoFinanceiro, periodoDoResumo, type DadosFinanceiro } from '../_shared/financeiro/mensagem.ts'
 import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../_shared/contabilResultado.ts'
 
 const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
@@ -28,6 +29,8 @@ interface Loja {
   financeiro_semanal_enviado_em: string | null
   financeiro_resumo_mensal: boolean | null
   financeiro_mensal_enviado_em: string | null
+  financeiro_hora_diario: number | null
+  financeiro_hora_manha: number | null
 }
 
 type Tipo = 'diario' | 'semanal' | 'mensal'
@@ -49,10 +52,11 @@ async function mensagemMensal(loja: Loja, hoje: string): Promise<string | null |
     loja.company_name || 'Minha loja', mes)
 }
 
-async function processarLoja(loja: Loja, tipo: Tipo, hoje: string): Promise<'enviado' | 'nada' | 'pulado'> {
+async function processarLoja(loja: Loja, tipo: Tipo, hoje: string, hora: number): Promise<'enviado' | 'nada' | 'pulado' | 'fora_da_hora'> {
   const ligado = loja[LIGA[tipo]]
   const marca = MARCA[tipo]
   if (!ligado) return 'pulado'
+  if (!horaDeMandar(tipo, hoje, hora, tipo === 'diario' ? loja.financeiro_hora_diario : loja.financeiro_hora_manha)) return 'fora_da_hora'
   if (loja[marca] === hoje) return 'pulado'
   if (!loja.boleto_notify_phone_1) return 'pulado'
   if (!loja.whatsapp_instance_url && loja.id !== LEGACY_DEFAULT_STORE_ID) return 'pulado'
@@ -90,21 +94,22 @@ Deno.serve(async (req) => {
     const tipo: Tipo | null = corpo.tipo === 'semanal' || corpo.tipo === 'diario' || corpo.tipo === 'mensal' ? corpo.tipo : null
     if (!tipo) return json({ error: 'tipo deve ser diario, semanal ou mensal' }, 400)
     const hoje = hojeLoja()
+    const hora = horaLoja()
     const { data: lojas, error } = await supabase
       .from('store_settings')
-      .select('id, company_name, boleto_notify_phone_1, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em, financeiro_resumo_mensal, financeiro_mensal_enviado_em')
+      .select('id, company_name, boleto_notify_phone_1, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em, financeiro_resumo_mensal, financeiro_mensal_enviado_em, financeiro_hora_diario, financeiro_hora_manha')
       .eq('active', true)
       .eq(LIGA[tipo], true)
     if (error) throw error
 
-    const resultado = { enviado: 0, nada: 0, pulado: 0 }
+    const resultado = { enviado: 0, nada: 0, pulado: 0, fora_da_hora: 0 }
     for (const loja of (lojas ?? []) as Loja[]) {
-      const r = await processarLoja(loja, tipo, hoje)
+      const r = await processarLoja(loja, tipo, hoje, hora)
       resultado[r]++
       // Sem rajada: espaça entre lojas que receberam
       if (r === 'enviado') await sleep(3000 + Math.random() * 4000)
     }
-    return json({ ok: true, tipo, hoje, ...resultado })
+    return json({ ok: true, tipo, hoje, hora, ...resultado })
   } catch (err) {
     console.error('financeiro-resumo error:', err)
     return json({ error: String(err) }, 500)
