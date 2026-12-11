@@ -64,7 +64,7 @@ export default function InicioPage({ orders, carregando, acessoDe, goTo, abrirOf
         {podeReceber && <Button variant="outline" className="h-14 text-base" onClick={abrirReceber}><HandCoins className="h-5 w-5" /> Receber</Button>}
       </div>
       {/* Só dono e quem tem permissão de Relatórios (a mesma regra que a função usa) */}
-      {acessoDe('reports') === 'ok' && <PergunteFinanceiro className="h-12 w-full text-base" />}
+      {acessoDe('reports') === 'ok' && <PergunteFinanceiro rotulo="financeiro" className="h-12 w-full text-base" />}
 
       {/* Motos por etapa */}
       <Bloco titulo="Na oficina" icone={CalendarDays} acao="Quadro" onClick={() => goTo('quadro')}>

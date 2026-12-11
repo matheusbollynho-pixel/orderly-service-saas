@@ -1,6 +1,7 @@
 // "Pergunte ao financeiro": o dono pergunta, a IA responde só com os números que o sistema calculou.
 // POST { pergunta, historico?: [{ role, content }] } com o login do usuário.
 // Loja e permissão vêm do banco (quem vê Relatórios). Custo: orçamento de IA do plano (checkAiBudget).
+// A pergunta e a resposta ficam guardadas em financeiro_conversa (cada pessoa vê só a sua, 1 ano).
 import Anthropic from 'npm:@anthropic-ai/sdk@^1'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { checkAiBudget, logAiUsage } from '../_shared/aiUsage.ts'
@@ -82,7 +83,7 @@ Deno.serve(async (req) => {
         { type: 'text', text: INSTRUCOES_FINANCEIRO },
         { type: 'text', text: `DADOS (JSON):\n${JSON.stringify(dados)}` },
       ],
-      messages: [...historicoSeguro(corpo?.historico), { role: 'user', content: pergunta }],
+      messages: [...historicoSeguro(corpo?.historico), { role: 'user', content: pergunta, created_at: new Date(Date.now() - 1).toISOString() }],
     })
 
     await logAiUsage(admin, loja, 'financeiro-perguntar', {
@@ -96,6 +97,11 @@ Deno.serve(async (req) => {
     if (r.stop_reason === 'refusal') return resp({ resposta: 'Não consigo responder essa pergunta. Tente perguntar de outro jeito sobre vendas, caixa ou contas.' })
     const texto = r.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('\n').trim()
     if (!texto) return erro('A IA não conseguiu responder agora. Tente de novo.', 502)
+    const { error: errSalvar } = await admin.from('financeiro_conversa').insert([
+      { store_id: loja, user_id: u.user.id, role: 'user', content: pergunta, created_at: new Date(Date.now() - 1).toISOString() },
+      { store_id: loja, user_id: u.user.id, role: 'assistant', content: texto.slice(0, 8000) },
+    ])
+    if (errSalvar) console.error('financeiro-perguntar: não guardou a conversa', errSalvar.message)
     return resp({ resposta: texto })
   } catch (e) {
     if (e instanceof Anthropic.RateLimitError) return erro('A IA está ocupada agora. Tente de novo em 1 minuto.', 429)

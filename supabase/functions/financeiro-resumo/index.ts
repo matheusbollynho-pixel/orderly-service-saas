@@ -4,12 +4,14 @@
 //   { tipo: 'diario' }  → o dia de hoje (hora: financeiro_hora_diario)
 //   { tipo: 'semanal' } → segunda: a semana passada, segunda a domingo (hora: financeiro_hora_manha)
 //   { tipo: 'mensal' }  → dia 1º: o resultado do mês passado (vendas − custo − despesas, Relatórios › Resultado) (hora: financeiro_hora_manha)
-// Só lojas com o resumo ligado, número do dono cadastrado e WhatsApp conectado. Uma mensagem por loja,
-// marcada antes de enviar (cron repetido não duplica). Sem movimento e sem alerta = não manda nada.
+// O resumo fica guardado no app (financeiro_resumos, Início › Financeiro). No WhatsApp da loja — celular que a
+// equipe usa — vai por padrão só um aviso sem valores (store_settings.financeiro_whatsapp: aviso | completo | nao).
+// Um resumo por loja e período, marcado antes de enviar (cron repetido não duplica). Sem movimento = nada.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { sendWhatsAppText, normalizeBrPhone, type StoreWhatsAppConfig } from '../_shared/whatsapp.ts'
 import { hojeLoja, horaDeMandar, horaDoResumoDia, horaLoja, montarResumoFinanceiro, periodoDoResumo, type DadosFinanceiro } from '../_shared/financeiro/mensagem.ts'
 import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../_shared/contabilResultado.ts'
+import { avisoSemValores, comoAvisar, periodoDoTipo, tituloResumo } from '../_shared/financeiro/noApp.ts'
 
 const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 // Loja "dona" da instância global compartilhada (legado, pré multi-tenant)
@@ -33,6 +35,7 @@ interface Loja {
   financeiro_hora_diario: number | null
   financeiro_hora_manha: number | null
   financeiro_resumo_no_fechamento: boolean | null
+  financeiro_whatsapp: string | null
 }
 
 type Tipo = 'diario' | 'semanal' | 'mensal'
@@ -54,7 +57,7 @@ async function mensagemMensal(loja: Loja, hoje: string): Promise<string | null |
     loja.company_name || 'Minha loja', mes)
 }
 
-async function processarLoja(loja: Loja, tipo: Tipo, hoje: string, hora: number, noFechamento = false): Promise<'enviado' | 'nada' | 'pulado' | 'fora_da_hora'> {
+async function processarLoja(loja: Loja, tipo: Tipo, hoje: string, hora: number, noFechamento = false): Promise<'enviado' | 'guardado' | 'nada' | 'pulado' | 'fora_da_hora'> {
   const ligado = loja[LIGA[tipo]]
   const marca = MARCA[tipo]
   if (!ligado) return 'pulado'
@@ -63,8 +66,8 @@ async function processarLoja(loja: Loja, tipo: Tipo, hoje: string, hora: number,
     if (tipo !== 'diario' || !loja.financeiro_resumo_no_fechamento) return 'pulado'
   } else if (!horaDeMandar(tipo, hoje, hora, tipo === 'diario' ? horaDoResumoDia(loja) : loja.financeiro_hora_manha)) return 'fora_da_hora'
   if (loja[marca] === hoje) return 'pulado'
-  if (!loja.boleto_notify_phone_1) return 'pulado'
-  if (!loja.whatsapp_instance_url && loja.id !== LEGACY_DEFAULT_STORE_ID) return 'pulado'
+  const avisar = comoAvisar(loja.financeiro_whatsapp)
+  const podeWhats = avisar !== 'nao' && !!loja.boleto_notify_phone_1 && (!!loja.whatsapp_instance_url || loja.id === LEGACY_DEFAULT_STORE_ID)
 
   let msg: string | null
   if (tipo === 'mensal') {
@@ -78,15 +81,26 @@ async function processarLoja(loja: Loja, tipo: Tipo, hoje: string, hora: number,
     msg = montarResumoFinanceiro(data as DadosFinanceiro, loja.company_name || 'Minha loja', tipo)
   }
 
-  // Marca antes de enviar: se o cron rodar de novo, não duplica (vale também para "sem movimento")
+  if (!msg) {
+    await supabase.from('store_settings').update({ [marca]: hoje }).eq('id', loja.id)
+    return 'nada'
+  }
+  // Guarda no app primeiro (upsert: rodar de novo só atualiza). Se falhar, não marca: a próxima rodada tenta de novo.
+  const per = periodoDoTipo(tipo, hoje)
+  const { error: errGuardar } = await supabase.from('financeiro_resumos').upsert({
+    store_id: loja.id, tipo, periodo_ini: per.ini, periodo_fim: per.fim, titulo: tituloResumo(tipo, per), texto: msg,
+  }, { onConflict: 'store_id,tipo,periodo_ini' })
+  if (errGuardar) { console.error(`financeiro-resumo: erro guardando ${loja.id}`, errGuardar); return 'pulado' }
+  // Marca antes de enviar: se o cron rodar de novo, não duplica
   await supabase.from('store_settings').update({ [marca]: hoje }).eq('id', loja.id)
-  if (!msg) return 'nada'
+  if (!podeWhats) return 'guardado'
+  const texto = avisar === 'completo' ? msg : avisoSemValores(tipo, per, loja.company_name || 'Minha loja')
   const wpp: StoreWhatsAppConfig = {
     provider: loja.whatsapp_provider || undefined,
     instance_url: loja.whatsapp_instance_url || undefined,
     instance_token: loja.whatsapp_instance_token || undefined,
   }
-  await sendWhatsAppText(normalizeBrPhone(loja.boleto_notify_phone_1), msg, wpp, { storeId: loja.id, feature: `financeiro_${tipo}` })
+  await sendWhatsAppText(normalizeBrPhone(loja.boleto_notify_phone_1!), texto, wpp, { storeId: loja.id, feature: `financeiro_${tipo}` })
   return 'enviado'
 }
 
@@ -104,13 +118,13 @@ Deno.serve(async (req) => {
     const hora = horaLoja()
     const { data: lojas, error } = await supabase
       .from('store_settings')
-      .select('id, company_name, boleto_notify_phone_1, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em, financeiro_resumo_mensal, financeiro_mensal_enviado_em, financeiro_hora_diario, financeiro_hora_manha, financeiro_resumo_no_fechamento')
+      .select('id, company_name, boleto_notify_phone_1, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em, financeiro_resumo_mensal, financeiro_mensal_enviado_em, financeiro_hora_diario, financeiro_hora_manha, financeiro_resumo_no_fechamento, financeiro_whatsapp')
       .eq('active', true)
       .eq(LIGA[tipo], true)
       .match(loja ? { id: loja } : {})
     if (error) throw error
 
-    const resultado = { enviado: 0, nada: 0, pulado: 0, fora_da_hora: 0 }
+    const resultado = { enviado: 0, guardado: 0, nada: 0, pulado: 0, fora_da_hora: 0 }
     for (const l of (lojas ?? []) as Loja[]) {
       const r = await processarLoja(l, tipo, hoje, hora, !!loja)
       resultado[r]++

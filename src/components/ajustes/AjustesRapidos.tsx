@@ -12,22 +12,13 @@ import { useVehicleLabel } from '@/hooks/useVehicleLabel';
 import { supabase } from '@/integrations/supabase/client';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
+import { TextoWhatsapp } from '@/components/TextoWhatsapp';
+import { COMO_AVISAR, comoAvisar, type ComoAvisar } from '../../../supabase/functions/_shared/financeiro/noApp';
 import { HORA_PADRAO, HORA_RESERVA_FECHAMENTO, HORAS_RESUMO_DIA, HORAS_RESUMO_MANHA, hojeLoja, montarResumoFinanceiro, type DadosFinanceiro } from '../../../supabase/functions/_shared/financeiro/mensagem';
 import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../../../supabase/functions/_shared/contabilResultado';
 
 type SettingsHook = ReturnType<typeof useStoreSettings>;
 
-/** Mostra o texto como o WhatsApp: *negrito* e _itálico_. */
-function TextoWhatsapp({ texto }: { texto: string }) {
-  const partes = texto.split(/(\*[^*\n]+\*|_[^_\n]+_)/g);
-  return (
-    <>
-      {partes.map((p, i) => p.length > 2 && p.startsWith('*') && p.endsWith('*') ? <strong key={i}>{p.slice(1, -1)}</strong>
-        : p.length > 2 && p.startsWith('_') && p.endsWith('_') ? <em key={i}>{p.slice(1, -1)}</em>
-        : <span key={i}>{p}</span>)}
-    </>
-  );
-}
 
 function CaixaAjuste({ titulo, children }: { titulo: string; children: React.ReactNode }) {
   const [aberto, setAberto] = useState(false);
@@ -57,6 +48,7 @@ export function AlertasBoletoCard() {
   const [resumoMes, setResumoMes] = useState(false);
   const [horaDia, setHoraDia] = useState<number>(HORA_PADRAO.diario);
   const [noFechamento, setNoFechamento] = useState(false);
+  const [avisar, setAvisar] = useState<ComoAvisar>('aviso');
   const [horaManha, setHoraManha] = useState<number>(HORA_PADRAO.manha);
   const [tituloPrevia, setTituloPrevia] = useState('Exemplo do resumo de hoje');
   const [previa, setPrevia] = useState<string | null>(null);
@@ -64,7 +56,7 @@ export function AlertasBoletoCard() {
 
   useEffect(() => {
     if (!settings) return;
-    const s = settings as { alerta_validade_whatsapp?: boolean; financeiro_resumo_diario?: boolean; financeiro_resumo_semanal?: boolean; financeiro_resumo_mensal?: boolean; financeiro_hora_diario?: number | null; financeiro_hora_manha?: number | null; financeiro_resumo_no_fechamento?: boolean; usa_abertura_caixa?: boolean };
+    const s = settings as { alerta_validade_whatsapp?: boolean; financeiro_resumo_diario?: boolean; financeiro_resumo_semanal?: boolean; financeiro_resumo_mensal?: boolean; financeiro_hora_diario?: number | null; financeiro_hora_manha?: number | null; financeiro_resumo_no_fechamento?: boolean; usa_abertura_caixa?: boolean; financeiro_whatsapp?: string };
     setDono(settings.boleto_notify_phone_1 || '');
     setFinanceiro(settings.boleto_notify_phone_2 || '');
     setValidade(s.alerta_validade_whatsapp !== false);
@@ -74,6 +66,7 @@ export function AlertasBoletoCard() {
     setHoraDia(s.financeiro_hora_diario ?? HORA_PADRAO.diario);
     setHoraManha(s.financeiro_hora_manha ?? HORA_PADRAO.manha);
     setNoFechamento(!!s.financeiro_resumo_no_fechamento);
+    setAvisar(comoAvisar(s.financeiro_whatsapp));
   }, [settings]);
 
   // Prévia: o mesmo texto que o robô manda, com os números de hoje (não envia nada)
@@ -141,11 +134,12 @@ export function AlertasBoletoCard() {
       </label>
       <div className="space-y-2 rounded-md border border-border p-2">
         <p className="text-sm font-medium">Resumo financeiro para o dono</p>
+        <p className="text-xs text-muted-foreground">Os resumos ficam guardados no app, em Início › Financeiro (só o dono e quem tem permissão de Relatórios vê).</p>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5 h-4 w-4" checked={resumoDia} onChange={(e) => setResumoDia(e.target.checked)} />
           <span>
             Fechamento do dia, {noFechamento ? 'quando fechar o caixa' : `às ${horaDia}h`}
-            <span className="block text-xs text-muted-foreground">Quanto vendeu, entrou por forma de pagamento, saiu, lucro das peças e o que precisa de atenção. Dia sem movimento não manda.</span>
+            <span className="block text-xs text-muted-foreground">Quanto vendeu, entrou por forma de pagamento, saiu, lucro das peças e o que precisa de atenção. Dia sem movimento não gera resumo.</span>
           </span>
         </label>
         <label className="flex items-start gap-2 text-sm">
@@ -183,6 +177,19 @@ export function AlertasBoletoCard() {
             </select>
           </div>
         )}
+        {(resumoDia || resumoSemana || resumoMes) && (
+          <div className="space-y-1">
+            <Label htmlFor="avisar-whatsapp">Avisar no WhatsApp do dono</Label>
+            <select id="avisar-whatsapp" className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" value={avisar} onChange={(e) => setAvisar(comoAvisar(e.target.value))}>
+              {COMO_AVISAR.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
+            </select>
+            <p className="text-xs text-muted-foreground">{avisar === 'completo'
+              ? 'Atenção: a mensagem sai pelo WhatsApp da loja e fica salva no celular da loja, com os valores, para quem usa esse celular.'
+              : avisar === 'aviso'
+                ? 'Chega só "o fechamento do dia está pronto, veja no app". Nenhum valor fica no celular da loja.'
+                : 'Nada vai para o WhatsApp. Os resumos ficam só no app.'}</p>
+          </div>
+        )}
         <Button type="button" variant="outline" size="sm" className="w-full" disabled={carregandoPrevia || !storeId} onClick={verPrevia}>
           {carregandoPrevia ? 'Calculando...' : 'Ver exemplo com os números de hoje'}
         </Button>
@@ -194,11 +201,11 @@ export function AlertasBoletoCard() {
         onClick={() => saveSettings({
           boleto_notify_phone_1: dono || null, boleto_notify_phone_2: financeiro || null, alerta_validade_whatsapp: validade,
           financeiro_resumo_diario: resumoDia, financeiro_resumo_semanal: resumoSemana, financeiro_resumo_mensal: resumoMes,
-          financeiro_hora_diario: horaDia, financeiro_hora_manha: horaManha, financeiro_resumo_no_fechamento: noFechamento,
+          financeiro_hora_diario: horaDia, financeiro_hora_manha: horaManha, financeiro_resumo_no_fechamento: noFechamento, financeiro_whatsapp: avisar,
         } as Partial<StoreSettings>)}>
         {saving ? 'Salvando...' : 'Salvar'}
       </Button>
-      {(resumoDia || resumoSemana || resumoMes) && !dono && <p className="text-xs text-amber-500">Cadastre o número do dono para receber o resumo.</p>}
+      {(resumoDia || resumoSemana || resumoMes) && avisar !== 'nao' && !dono && <p className="text-xs text-amber-500">Cadastre o número do dono para receber o aviso no WhatsApp.</p>}
       <Dialog open={previa !== null} onOpenChange={(o) => { if (!o) setPrevia(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader><DialogTitle>{tituloPrevia}</DialogTitle></DialogHeader>
