@@ -117,7 +117,7 @@ export function PergunteFinanceiro() {
                   <Send className="h-4 w-4" />
                 </Button>
               </form>
-              <p className="text-[11px] text-muted-foreground">Lucro aqui é só o das peças do estoque (venda − custo). Salários e outras despesas não entram.</p>
+              <p className="text-[11px] text-muted-foreground">Responde só com o que foi lançado no sistema. Resultado (vendas − custos − despesas) sai por mês; imposto e balanço são com o contador.</p>
             </div>
           )}
         </DialogContent>
