@@ -6,6 +6,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { usePlanFeatures } from '@/hooks/usePlanFeatures';
 import { useIasDaLoja } from '@/hooks/useIasDaLoja';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 interface Fala { role: 'user' | 'assistant'; content: string; erro?: boolean }
@@ -38,7 +39,7 @@ async function perguntar(pergunta: string, historico: Fala[]): Promise<string> {
   return String(data?.resposta ?? '');
 }
 
-export function PergunteFinanceiro() {
+export function PergunteFinanceiro({ className }: { className?: string } = {}) {
   const { canAccess } = usePlanFeatures();
   const [aberto, setAberto] = useState(false);
   const [falas, setFalas] = useState<Fala[]>([]);
@@ -72,7 +73,7 @@ export function PergunteFinanceiro() {
 
   return (
     <>
-      <Button variant="outline" size="sm" className="h-10 gap-2" onClick={() => setAberto(true)}>
+      <Button variant="outline" size="sm" className={cn('h-10 gap-2', className)} onClick={() => setAberto(true)}>
         <Sparkles className="h-4 w-4" /> Pergunte ao financeiro
       </Button>
       <Dialog open={aberto} onOpenChange={setAberto}>

@@ -8,6 +8,7 @@ import { useOficinaAtivas } from '@/hooks/useOficina';
 import { etapaDe, type Etapa } from '@/lib/etapaOS';
 import type { Acesso, View } from '@/lib/navegacao';
 import type { ServiceOrder } from '@/types/service-order';
+import { PergunteFinanceiro } from '@/components/relatorios/PergunteFinanceiro';
 
 export const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const hojeISO = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Fortaleza' }).format(new Date());
@@ -62,6 +63,8 @@ export default function InicioPage({ orders, carregando, acessoDe, goTo, abrirOf
         {acessoDe('balcao') !== 'sem_permissao' && <Button variant="outline" className="h-14 text-base" onClick={() => goTo('balcao')}><ShoppingCart className="h-5 w-5" /> Vender</Button>}
         {podeReceber && <Button variant="outline" className="h-14 text-base" onClick={abrirReceber}><HandCoins className="h-5 w-5" /> Receber</Button>}
       </div>
+      {/* Só dono e quem tem permissão de Relatórios (a mesma regra que a função usa) */}
+      {acessoDe('reports') === 'ok' && <PergunteFinanceiro className="h-12 w-full text-base" />}
 
       {/* Motos por etapa */}
       <Bloco titulo="Na oficina" icone={CalendarDays} acao="Quadro" onClick={() => goTo('quadro')}>
