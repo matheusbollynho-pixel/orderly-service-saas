@@ -1,11 +1,13 @@
 // Resumo financeiro no WhatsApp do dono. Chamado pelo cron:
 //   { tipo: 'diario' }  → todo dia 20h (Brasília): o dia de hoje
 //   { tipo: 'semanal' } → segunda 8h: a semana passada (segunda a domingo)
+//   { tipo: 'mensal' }  → dia 1º 8h: o resultado do mês passado (vendas − custo − despesas, Relatórios › Resultado)
 // Só lojas com o resumo ligado, número do dono cadastrado e WhatsApp conectado. Uma mensagem por loja,
 // marcada antes de enviar (cron repetido não duplica). Sem movimento e sem alerta = não manda nada.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { sendWhatsAppText, normalizeBrPhone, type StoreWhatsAppConfig } from '../_shared/whatsapp.ts'
 import { hojeLoja, montarResumoFinanceiro, periodoDoResumo, type DadosFinanceiro } from '../_shared/financeiro/mensagem.ts'
+import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../_shared/contabilResultado.ts'
 
 const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 // Loja "dona" da instância global compartilhada (legado, pré multi-tenant)
@@ -24,20 +26,48 @@ interface Loja {
   financeiro_resumo_semanal: boolean | null
   financeiro_diario_enviado_em: string | null
   financeiro_semanal_enviado_em: string | null
+  financeiro_resumo_mensal: boolean | null
+  financeiro_mensal_enviado_em: string | null
 }
 
-async function processarLoja(loja: Loja, tipo: 'diario' | 'semanal', hoje: string): Promise<'enviado' | 'nada' | 'pulado'> {
-  const ligado = tipo === 'diario' ? loja.financeiro_resumo_diario : loja.financeiro_resumo_semanal
-  const marca = tipo === 'diario' ? 'financeiro_diario_enviado_em' : 'financeiro_semanal_enviado_em'
+type Tipo = 'diario' | 'semanal' | 'mensal'
+const LIGA: Record<Tipo, keyof Loja> = { diario: 'financeiro_resumo_diario', semanal: 'financeiro_resumo_semanal', mensal: 'financeiro_resumo_mensal' }
+const MARCA: Record<Tipo, keyof Loja> = { diario: 'financeiro_diario_enviado_em', semanal: 'financeiro_semanal_enviado_em', mensal: 'financeiro_mensal_enviado_em' }
+
+/** Resultado do mês passado (e o do mês anterior a ele, para comparar). undefined = erro no cálculo */
+async function mensagemMensal(loja: Loja, hoje: string): Promise<string | null | undefined> {
+  const mes = mesAnterior(hoje)
+  const antes = mesAnterior(mes.ini)
+  const [atual, ant] = await Promise.all([
+    supabase.rpc('_contabil_dre_calc', { p_store_id: loja.id, p_ini: mes.ini, p_fim: mes.fim }),
+    supabase.rpc('_contabil_dre_calc', { p_store_id: loja.id, p_ini: antes.ini, p_fim: antes.fim }),
+  ])
+  if (atual.error || !atual.data) { console.error(`financeiro-resumo: erro no resultado ${loja.id}`, atual.error); return undefined }
+  return montarResultadoMensal(
+    calcularResultado(atual.data as DadosDre),
+    ant.data ? calcularResultado(ant.data as DadosDre) : null,
+    loja.company_name || 'Minha loja', mes)
+}
+
+async function processarLoja(loja: Loja, tipo: Tipo, hoje: string): Promise<'enviado' | 'nada' | 'pulado'> {
+  const ligado = loja[LIGA[tipo]]
+  const marca = MARCA[tipo]
   if (!ligado) return 'pulado'
   if (loja[marca] === hoje) return 'pulado'
   if (!loja.boleto_notify_phone_1) return 'pulado'
   if (!loja.whatsapp_instance_url && loja.id !== LEGACY_DEFAULT_STORE_ID) return 'pulado'
 
-  const p = periodoDoResumo(tipo, hoje)
-  const { data, error } = await supabase.rpc('financeiro_resumo', { p_store_id: loja.id, p_ini: p.ini, p_fim: p.fim })
-  if (error || !data) { console.error(`financeiro-resumo: erro calculando ${loja.id}`, error); return 'pulado' }
-  const msg = montarResumoFinanceiro(data as DadosFinanceiro, loja.company_name || 'Minha loja', tipo)
+  let msg: string | null
+  if (tipo === 'mensal') {
+    const m = await mensagemMensal(loja, hoje)
+    if (m === undefined) return 'pulado'
+    msg = m
+  } else {
+    const p = periodoDoResumo(tipo, hoje)
+    const { data, error } = await supabase.rpc('financeiro_resumo', { p_store_id: loja.id, p_ini: p.ini, p_fim: p.fim })
+    if (error || !data) { console.error(`financeiro-resumo: erro calculando ${loja.id}`, error); return 'pulado' }
+    msg = montarResumoFinanceiro(data as DadosFinanceiro, loja.company_name || 'Minha loja', tipo)
+  }
 
   // Marca antes de enviar: se o cron rodar de novo, não duplica (vale também para "sem movimento")
   await supabase.from('store_settings').update({ [marca]: hoje }).eq('id', loja.id)
@@ -57,14 +87,14 @@ Deno.serve(async (req) => {
   if (!segredo || req.headers.get('x-cron-secret') !== segredo) return json({ error: 'forbidden' }, 403)
   try {
     const corpo = await req.json().catch(() => ({})) as { tipo?: string }
-    const tipo = corpo.tipo === 'semanal' ? 'semanal' : corpo.tipo === 'diario' ? 'diario' : null
-    if (!tipo) return json({ error: 'tipo deve ser diario ou semanal' }, 400)
+    const tipo: Tipo | null = corpo.tipo === 'semanal' || corpo.tipo === 'diario' || corpo.tipo === 'mensal' ? corpo.tipo : null
+    if (!tipo) return json({ error: 'tipo deve ser diario, semanal ou mensal' }, 400)
     const hoje = hojeLoja()
     const { data: lojas, error } = await supabase
       .from('store_settings')
-      .select('id, company_name, boleto_notify_phone_1, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em')
+      .select('id, company_name, boleto_notify_phone_1, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em, financeiro_resumo_mensal, financeiro_mensal_enviado_em')
       .eq('active', true)
-      .eq(tipo === 'diario' ? 'financeiro_resumo_diario' : 'financeiro_resumo_semanal', true)
+      .eq(LIGA[tipo], true)
     if (error) throw error
 
     const resultado = { enviado: 0, nada: 0, pulado: 0 }

@@ -130,6 +130,7 @@ export function useCashFlow(selectedDate?: string) {
         notes: entry.notes || null,
         inventory_movement_id: entry.inventory_movement_id || null,
         ...(entry.venda_online ? { venda_online: true } : {}),
+        ...(entry.type === 'saida' && entry.categoria_contabil ? { categoria_contabil: entry.categoria_contabil } : {}),
       };
 
       console.log('📤 Enviando para Supabase:', insertPayload);

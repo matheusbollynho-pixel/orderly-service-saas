@@ -13,6 +13,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { hojeLoja, montarResumoFinanceiro, type DadosFinanceiro } from '../../../supabase/functions/_shared/financeiro/mensagem';
+import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../../../supabase/functions/_shared/contabilResultado';
 
 type SettingsHook = ReturnType<typeof useStoreSettings>;
 
@@ -53,17 +54,20 @@ export function AlertasBoletoCard() {
   const [validade, setValidade] = useState(true);
   const [resumoDia, setResumoDia] = useState(false);
   const [resumoSemana, setResumoSemana] = useState(false);
+  const [resumoMes, setResumoMes] = useState(false);
+  const [tituloPrevia, setTituloPrevia] = useState('Exemplo do resumo de hoje');
   const [previa, setPrevia] = useState<string | null>(null);
   const [carregandoPrevia, setCarregandoPrevia] = useState(false);
 
   useEffect(() => {
     if (!settings) return;
-    const s = settings as { alerta_validade_whatsapp?: boolean; financeiro_resumo_diario?: boolean; financeiro_resumo_semanal?: boolean };
+    const s = settings as { alerta_validade_whatsapp?: boolean; financeiro_resumo_diario?: boolean; financeiro_resumo_semanal?: boolean; financeiro_resumo_mensal?: boolean };
     setDono(settings.boleto_notify_phone_1 || '');
     setFinanceiro(settings.boleto_notify_phone_2 || '');
     setValidade(s.alerta_validade_whatsapp !== false);
     setResumoDia(!!s.financeiro_resumo_diario);
     setResumoSemana(!!s.financeiro_resumo_semanal);
+    setResumoMes(!!s.financeiro_resumo_mensal);
   }, [settings]);
 
   // Prévia: o mesmo texto que o robô manda, com os números de hoje (não envia nada)
@@ -74,10 +78,34 @@ export function AlertasBoletoCard() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase as any).rpc('financeiro_resumo', { p_store_id: storeId, p_ini: hoje, p_fim: hoje });
       if (error) throw error;
+      setTituloPrevia('Exemplo do resumo de hoje');
       setPrevia(montarResumoFinanceiro(data as DadosFinanceiro, settings?.company_name || 'Minha loja', 'diario')
         ?? 'Hoje ainda não teve venda nem movimento no caixa. Nesse caso a mensagem não é enviada.');
     } catch (e) {
       toast.error((e as Error).message || 'Não consegui montar o resumo.');
+    } finally {
+      setCarregandoPrevia(false);
+    }
+  };
+
+  const verPreviaMes = async () => {
+    setCarregandoPrevia(true);
+    try {
+      const mes = mesAnterior(hojeLoja());
+      const antes = mesAnterior(mes.ini);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const db = supabase as any;
+      const [atual, ant] = await Promise.all([
+        db.rpc('contabil_dre', { p_store_id: storeId, p_ini: mes.ini, p_fim: mes.fim }),
+        db.rpc('contabil_dre', { p_store_id: storeId, p_ini: antes.ini, p_fim: antes.fim }),
+      ]);
+      if (atual.error) throw atual.error;
+      setTituloPrevia(`Exemplo do resultado de ${mes.nome}`);
+      setPrevia(montarResultadoMensal(calcularResultado(atual.data as DadosDre), ant.data ? calcularResultado(ant.data as DadosDre) : null,
+        settings?.company_name || 'Minha loja', mes)
+        ?? `Em ${mes.nome} não teve venda nem despesa lançada. Nesse caso a mensagem não é enviada.`);
+    } catch (e) {
+      toast.error((e as Error).message || 'Não consegui montar o resultado.');
     } finally {
       setCarregandoPrevia(false);
     }
@@ -120,21 +148,31 @@ export function AlertasBoletoCard() {
             <span className="block text-xs text-muted-foreground">A semana passada inteira comparada com a anterior.</span>
           </span>
         </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={resumoMes} onChange={(e) => setResumoMes(e.target.checked)} />
+          <span>
+            Resultado do mês, dia 1º às 8h
+            <span className="block text-xs text-muted-foreground">O mês passado: vendeu, custo das peças, despesas por tipo e quanto sobrou (o mesmo de Relatórios › Resultado).</span>
+          </span>
+        </label>
         <Button type="button" variant="outline" size="sm" className="w-full" disabled={carregandoPrevia || !storeId} onClick={verPrevia}>
           {carregandoPrevia ? 'Calculando...' : 'Ver exemplo com os números de hoje'}
+        </Button>
+        <Button type="button" variant="outline" size="sm" className="w-full" disabled={carregandoPrevia || !storeId} onClick={verPreviaMes}>
+          Ver exemplo do resultado do mês passado
         </Button>
       </div>
       <Button className="w-full" disabled={saving || !settings}
         onClick={() => saveSettings({
           boleto_notify_phone_1: dono || null, boleto_notify_phone_2: financeiro || null, alerta_validade_whatsapp: validade,
-          financeiro_resumo_diario: resumoDia, financeiro_resumo_semanal: resumoSemana,
+          financeiro_resumo_diario: resumoDia, financeiro_resumo_semanal: resumoSemana, financeiro_resumo_mensal: resumoMes,
         } as Partial<StoreSettings>)}>
         {saving ? 'Salvando...' : 'Salvar'}
       </Button>
-      {(resumoDia || resumoSemana) && !dono && <p className="text-xs text-amber-500">Cadastre o número do dono para receber o resumo.</p>}
+      {(resumoDia || resumoSemana || resumoMes) && !dono && <p className="text-xs text-amber-500">Cadastre o número do dono para receber o resumo.</p>}
       <Dialog open={previa !== null} onOpenChange={(o) => { if (!o) setPrevia(null); }}>
         <DialogContent className="max-w-md">
-          <DialogHeader><DialogTitle>Exemplo do resumo de hoje</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{tituloPrevia}</DialogTitle></DialogHeader>
           <p className="text-xs text-muted-foreground">É assim que chega no WhatsApp do dono (nada foi enviado agora).</p>
           <pre className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm font-sans max-h-[60vh] overflow-y-auto">{previa && <TextoWhatsapp texto={previa} />}</pre>
         </DialogContent>

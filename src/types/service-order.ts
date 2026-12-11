@@ -285,6 +285,8 @@ export interface CashFlow {
   estorno_de?: string | null;
   /** Venda feita pela internet (Instagram / WhatsApp / site) */
   venda_online?: boolean;
+  /** Saída: tipo de despesa para o Resultado (Relatórios › Resultado) */
+  categoria_contabil?: string | null;
   /** Preenchido quando o lançamento foi estornado. */
   estornado_em?: string | null;
   estorno_motivo?: string | null;

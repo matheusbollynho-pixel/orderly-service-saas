@@ -4,6 +4,8 @@ import { semEstornosAnulados } from '@/lib/caixaEstorno';
 import { BotaoVale, ValesAbertos } from '@/components/caixa/Vales';
 import { TurnoCaixa } from '@/components/caixa/TurnoCaixa';
 import { matchesSearch } from '@/lib/textSearch';
+import { SelectCategoria } from '@/components/relatorios/ClassificarSaidas';
+import { supabase } from '@/integrations/supabase/client';
 import { useState, useEffect, useRef } from 'react';
 import { useCashFlow, useCashFlowPeriod } from '@/hooks/useCashFlow';
 import { useInventory, type InventoryProduct } from '@/hooks/useInventory';
@@ -95,7 +97,7 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
     }
   }, [activePeriod]);
   const { cashFlow, summary, isLoading, createEntry, estornarEntry, isEstornando, isCreating } = useCashFlow(selectedDate);
-  const { permissions: permsCaixa } = useStore();
+  const { permissions: permsCaixa, storeId: lojaCaixa } = useStore();
   const podeEstornar = permsCaixa.estornar !== false;
 
   // Vindo dos Relatórios: rola até o lançamento e deixa ele destacado por uns segundos
@@ -123,7 +125,20 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
     notes: '',
     quantity: '',
     transactionDate: '',
+    categoriaContabil: '',
   });
+
+  // Saída: ao sair da descrição, repete o tipo de despesa da última saída igual que já foi classificada
+  const sugerirTipoDespesa = async () => {
+    const desc = formData.description.trim();
+    if (formData.type !== 'saida' || formData.categoriaContabil || desc.length < 2 || !lojaCaixa) return;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data } = await (supabase as any).from('cash_flow').select('categoria_contabil')
+      .eq('store_id', lojaCaixa).eq('type', 'saida').ilike('description', desc.replace(/[%_\\]/g, ''))
+      .not('categoria_contabil', 'is', null).order('created_at', { ascending: false }).limit(1);
+    const cat = data?.[0]?.categoria_contabil as string | undefined;
+    if (cat) setFormData((prev) => (prev.type === 'saida' && !prev.categoriaContabil && prev.description.trim() === desc ? { ...prev, categoriaContabil: cat } : prev));
+  };
 
   const handleDescriptionChange = (value: string) => {
     setFormData((prev) => ({ ...prev, description: value }));
@@ -220,6 +235,7 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
         date: todayDate,
         notes: formData.notes,
         venda_online: formData.type === 'entrada' && vendaOnlineManual,
+        categoria_contabil: formData.type === 'saida' ? formData.categoriaContabil || null : null,
       });
     }
 
@@ -238,6 +254,7 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
       notes: '',
       quantity: '',
       transactionDate: '',
+      categoriaContabil: '',
     });
     setSelectedProductId(undefined);
     setVendaOnlineManual(false);
@@ -737,6 +754,7 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
                         value={formData.description}
                         onChange={(e) => handleDescriptionChange(e.target.value)}
                         onFocus={handleDescriptionFocus}
+                        onBlur={sugerirTipoDespesa}
                         autoComplete="off"
                         spellCheck
                         lang="pt-BR"
@@ -880,6 +898,13 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
                       />
                     </div>
                   </div>
+
+                  {formData.type === 'saida' && (
+                    <div className="space-y-1">
+                      <Label>Tipo de despesa <span className="font-normal text-muted-foreground">(opcional, para o Resultado do mês)</span></Label>
+                      <SelectCategoria valor={formData.categoriaContabil} onChange={(v) => setFormData((prev) => ({ ...prev, categoriaContabil: v }))} />
+                    </div>
+                  )}
 
                   <div className="flex gap-2">
                     <Button type="submit" disabled={isCreating || isCreatingMovement}>

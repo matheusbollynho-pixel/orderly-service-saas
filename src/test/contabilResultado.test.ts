@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calcularResultado, type DadosDre } from '../../supabase/functions/_shared/contabilResultado';
+import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../../supabase/functions/_shared/contabilResultado';
 import { resultadoParaIA } from '../../supabase/functions/_shared/financeiro/pergunta';
 
 const dre: DadosDre = {
@@ -50,5 +50,33 @@ describe('calcularResultado', () => {
     expect(ia.despesas_sem_categoria).toEqual({ quantidade: 61, valor: 4210.5 });
     expect(ia.despesas_por_tipo['Aluguel']).toBe(1200);
     expect(ia.fora_do_resultado['Retiradas da gaveta']).toBe(500);
+  });
+});
+
+describe('mensagem do mês', () => {
+  it('mês anterior, inclusive na virada do ano e em fevereiro', () => {
+    expect(mesAnterior('2026-12-01')).toEqual({ ini: '2026-11-01', fim: '2026-11-30', nome: 'novembro' });
+    expect(mesAnterior('2027-01-01')).toEqual({ ini: '2026-12-01', fim: '2026-12-31', nome: 'dezembro' });
+    expect(mesAnterior('2028-03-01').fim).toBe('2028-02-29');
+  });
+
+  it('monta o texto com resultado, despesas, comparação e avisos', () => {
+    const x = calcularResultado(dre);
+    const ant = { ...x, resultado: 2000 };
+    const msg = montarResultadoMensal(x, ant, 'BAMOTOS', mesAnterior('2026-12-01'))!;
+    expect(msg).toContain('*Resultado de novembro · BAMOTOS*');
+    expect(msg).toContain('*Vendeu:* R$ 15.323,56');
+    expect(msg).toContain('*Custo das peças:* −R$ 4.220,00');
+    expect(msg).toContain('*Despesas:* −R$ 7.940,90');
+    expect(msg).toContain('• Sem categoria: R$ 4.210,50 (61 saídas)');
+    expect(msg).toContain('*Resultado:* R$ 3.162,66 (21% do que vendeu)');
+    expect(msg).toContain('Mês anterior: R$ 2.000,00 (+58%)');
+    expect(msg).toContain('61 saídas sem categoria');
+  });
+
+  it('mês sem nada não manda mensagem', () => {
+    const vazio = calcularResultado({ ...dre, categorias: [], retiradas: 0, pecas: null,
+      resumo: { ...dre.resumo, os: { qtd: 0, total: 0, desconto: 0, a_receber: 0 }, caixa: { entradas: 0, saidas: 0, retiradas: 0 } } });
+    expect(montarResultadoMensal(vazio, null, 'Loja', mesAnterior('2026-12-01'))).toBeNull();
   });
 });
