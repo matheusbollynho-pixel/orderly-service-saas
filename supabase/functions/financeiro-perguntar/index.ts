@@ -97,9 +97,11 @@ Deno.serve(async (req) => {
     if (r.stop_reason === 'refusal') return resp({ resposta: 'Não consigo responder essa pergunta. Tente perguntar de outro jeito sobre vendas, caixa ou contas.' })
     const texto = r.content.filter((b) => b.type === 'text').map((b) => (b as { text: string }).text).join('\n').trim()
     if (!texto) return erro('A IA não conseguiu responder agora. Tente de novo.', 502)
+    // As duas linhas com created_at: num insert de várias linhas, campo que falta numa delas vai como null (não usa o default)
+    const agora = Date.now()
     const { error: errSalvar } = await admin.from('financeiro_conversa').insert([
-      { store_id: loja, user_id: u.user.id, role: 'user', content: pergunta, created_at: new Date(Date.now() - 1).toISOString() },
-      { store_id: loja, user_id: u.user.id, role: 'assistant', content: texto.slice(0, 8000) },
+      { store_id: loja, user_id: u.user.id, role: 'user', content: pergunta, created_at: new Date(agora - 1).toISOString() },
+      { store_id: loja, user_id: u.user.id, role: 'assistant', content: texto.slice(0, 8000), created_at: new Date(agora).toISOString() },
     ])
     if (errSalvar) console.error('financeiro-perguntar: não guardou a conversa', errSalvar.message)
     return resp({ resposta: texto })
