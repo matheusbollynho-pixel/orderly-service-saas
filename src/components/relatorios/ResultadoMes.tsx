@@ -13,23 +13,17 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { problemaNoPeriodo, rotuloPeriodo, type Periodo } from '@/lib/periodo';
-import type { ResumoDados } from '@/hooks/useRelatorioResumo';
 import { BarraPeriodo, usePeriodo } from './BarraPeriodo';
-import { lancadoAMao, vendeu } from './ResumoV2';
 import { CHAVE_CONTABIL, ClassificarSaidas, SelectCategoria } from './ClassificarSaidas';
-import { CATEGORIAS_CONTABIL, categoriaContabil } from '../../../supabase/functions/_shared/contabilCategorias';
+import { PergunteFinanceiro } from './PergunteFinanceiro';
+import { calcularResultado, type DadosDre } from '../../../supabase/functions/_shared/contabilResultado';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dataBr = (s: string) => { const [, m, d] = s.slice(0, 10).split('-'); return `${d}/${m}`; };
 
-interface Dre {
-  resumo: ResumoDados;
-  categorias: { cat: string; valor: number; qtd: number; valor_contas: number; qtd_contas: number }[];
-  retiradas: number;
-  pecas: { faturamento: number; custo: number; sem_custo_produtos: number; sem_custo_valor: number };
-}
+type Dre = DadosDre;
 
 interface Saida { id: string; date: string; description: string | null; amount: number; category: string | null; categoria_contabil: string | null }
 
@@ -135,33 +129,15 @@ export default function ResultadoMes() {
     </div>
   );
   else {
-    const r = d.resumo;
-    const porCat = new Map(d.categorias.map((c) => [c.cat, c]));
-    const val = (cat: string) => porCat.get(cat)?.valor ?? 0;
-    const subContas = (cat: string) => {
-      const c = porCat.get(cat);
-      return c && c.qtd_contas > 0 ? `inclui ${c.qtd_contas} conta${c.qtd_contas > 1 ? 's' : ''} paga${c.qtd_contas > 1 ? 's' : ''} em Contas a pagar` : undefined;
-    };
-
-    const vendas = vendeu(r);
-    const aMao = lancadoAMao(r);
-    const receita = vendas + aMao;
-    const custoEstoque = d.pecas?.custo ?? 0;
-    const pecasCompradas = val('pecas_servico');
-    const bruto = receita - custoEstoque - pecasCompradas;
-    const despesas = CATEGORIAS_CONTABIL.filter((c) => c.grupo === 'despesa' && val(c.id) > 0).sort((a, b) => val(b.id) - val(a.id));
-    const semCat = porCat.get('sem_categoria');
-    const totalDespesas = despesas.reduce((s, c) => s + val(c.id), 0) + (semCat?.valor ?? 0);
-    const resultado = bruto - totalDespesas;
-    const fora = [
-      { nome: 'Retiradas da gaveta', valor: d.retiradas ?? 0 },
-      { nome: categoriaContabil('retirada_dono')!.nome, valor: val('retirada_dono'), cat: 'retirada_dono' },
-      { nome: categoriaContabil('estoque')!.nome, valor: val('estoque'), cat: 'estoque' },
-    ].filter((f) => f.valor > 0);
+    const x = calcularResultado(d);
+    const { vendas, receita, custoEstoque, pecasCompradas, bruto, despesas, semCategoria: semCat, totalDespesas, resultado } = x;
+    const subContas = (l: { qtdContas: number }) =>
+      l.qtdContas > 0 ? `inclui ${l.qtdContas} conta${l.qtdContas > 1 ? 's' : ''} paga${l.qtdContas > 1 ? 's' : ''} em Contas a pagar` : undefined;
+    const fora = x.fora.map((f) => ({ ...f, cat: f.id === 'retiradas' ? undefined : f.id }));
 
     conteudo = (
       <>
-        {semCat && semCat.qtd > 0 && (
+        {semCat.qtd > 0 && (
           <div className="flex flex-col gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center">
             <p className="flex flex-1 items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
@@ -172,10 +148,10 @@ export default function ResultadoMes() {
         )}
 
         <Bloco titulo="Vendas">
-          <Linha nome={`${r.os.qtd} OS entregue${r.os.qtd === 1 ? '' : 's'}`} valor={r.os.total - r.os.desconto} />
-          {r.notas.qtd > 0 && <Linha nome={`${r.notas.qtd} nota${r.notas.qtd === 1 ? '' : 's'} do balcão`} valor={r.notas.total} />}
-          {r.devolucoes?.qtd > 0 && <Linha nome="Devoluções" valor={-r.devolucoes.valor} tom="text-red-500" />}
-          {aMao > 0 && <Linha nome="Lançado à mão no caixa" valor={aMao} sub="Vendas lançadas direto no Caixa. Se alguma não for venda (empréstimo, dinheiro do dono), ela aumenta o resultado sem ser." />}
+          <Linha nome={`${vendas.osQtd} OS entregue${vendas.osQtd === 1 ? '' : 's'}`} valor={vendas.os} />
+          {vendas.notasQtd > 0 && <Linha nome={`${vendas.notasQtd} nota${vendas.notasQtd === 1 ? '' : 's'} do balcão`} valor={vendas.notas} />}
+          {vendas.devolucoesQtd > 0 && <Linha nome="Devoluções" valor={-vendas.devolucoes} tom="text-red-500" />}
+          {vendas.lancadoAMao > 0 && <Linha nome="Lançado à mão no caixa" valor={vendas.lancadoAMao} sub="Vendas lançadas direto no Caixa. Se alguma não for venda (empréstimo, dinheiro do dono), ela aumenta o resultado sem ser." />}
           <div className="my-1 border-t border-border/60" />
           <Linha nome="Total vendido" valor={receita} forte />
         </Bloco>
@@ -183,17 +159,19 @@ export default function ResultadoMes() {
         <Bloco titulo="Custo do que foi vendido">
           {custoEstoque > 0 && (
             <Linha nome="Peças vendidas do estoque (custo)" valor={-custoEstoque}
-              sub={d.pecas.sem_custo_produtos > 0 ? `${d.pecas.sem_custo_produtos} produto${d.pecas.sem_custo_produtos > 1 ? 's' : ''} vendido${d.pecas.sem_custo_produtos > 1 ? 's' : ''} sem custo no cadastro (${v(d.pecas.sem_custo_valor)} de venda): o custo deles não entrou.` : undefined} />
+              sub={x.pecasSemCusto.produtos > 0 ? `${x.pecasSemCusto.produtos} produto${x.pecasSemCusto.produtos > 1 ? 's' : ''} vendido${x.pecasSemCusto.produtos > 1 ? 's' : ''} sem custo no cadastro (${v(x.pecasSemCusto.valorVenda)} de venda): o custo deles não entrou.` : undefined} />
           )}
-          <Linha nome={categoriaContabil('pecas_servico')!.nome} valor={-pecasCompradas} cat={pecasCompradas > 0 ? 'pecas_servico' : undefined} sub={subContas('pecas_servico')} />
+          {(pecasCompradas.valor > 0 || custoEstoque <= 0) && (
+            <Linha nome={pecasCompradas.nome} valor={-pecasCompradas.valor} cat={pecasCompradas.valor > 0 ? 'pecas_servico' : undefined} sub={subContas(pecasCompradas)} />
+          )}
           <div className="my-1 border-t border-border/60" />
           <Linha nome="Sobra depois do custo" valor={bruto} forte />
         </Bloco>
 
         <Bloco titulo="Despesas da loja">
-          {despesas.length === 0 && !semCat && <p className="text-xs text-muted-foreground">Nenhuma despesa lançada no período.</p>}
-          {despesas.map((c) => <Linha key={c.id} nome={c.nome} valor={-val(c.id)} cat={c.id} sub={subContas(c.id)} />)}
-          {semCat && semCat.valor > 0 && <Linha nome="Sem categoria" valor={-semCat.valor} tom="text-amber-500" />}
+          {despesas.length === 0 && semCat.valor <= 0 && <p className="text-xs text-muted-foreground">Nenhuma despesa lançada no período.</p>}
+          {despesas.map((l) => <Linha key={l.id} nome={l.nome} valor={-l.valor} cat={l.id} sub={subContas(l)} />)}
+          {semCat.valor > 0 && <Linha nome="Sem categoria" valor={-semCat.valor} tom="text-amber-500" />}
           <div className="my-1 border-t border-border/60" />
           <Linha nome="Total de despesas" valor={-totalDespesas} forte />
         </Bloco>
@@ -228,7 +206,8 @@ export default function ResultadoMes() {
   return (
     <div className="space-y-3">
       <BarraPeriodo p={per} />
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
+        <PergunteFinanceiro />
         <Button variant="outline" size="sm" className="h-10 gap-2" onClick={() => setClassificar(true)}><ListChecks className="h-4 w-4" /> Classificar saídas</Button>
         <Button variant="ghost" size="sm" className="h-10 gap-2" onClick={() => setOculto((o) => !o)}>
           {oculto ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}{oculto ? 'Mostrar valores' : 'Esconder valores'}

@@ -5,7 +5,8 @@ import Anthropic from 'npm:@anthropic-ai/sdk@^1'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { checkAiBudget, logAiUsage } from '../_shared/aiUsage.ts'
 import { hojeLoja, type DadosFinanceiro } from '../_shared/financeiro/mensagem.ts'
-import { INSTRUCOES_FINANCEIRO, historicoSeguro, periodoParaIA, periodosDaPergunta, situacaoParaIA } from '../_shared/financeiro/pergunta.ts'
+import { INSTRUCOES_FINANCEIRO, historicoSeguro, periodoParaIA, periodosDaPergunta, resultadoParaIA, situacaoParaIA } from '../_shared/financeiro/pergunta.ts'
+import { calcularResultado, type DadosDre } from '../_shared/contabilResultado.ts'
 
 const URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
@@ -55,13 +56,20 @@ Deno.serve(async (req) => {
     const calculados = await Promise.all(periodos.map(async (p) => {
       const { data, error } = await comoUsuario.rpc('financeiro_resumo', { p_store_id: loja, p_ini: p.ini, p_fim: p.fim })
       if (error) throw new Error(error.message)
-      return { p, d: data as DadosFinanceiro }
+      // Resultado (vendas − custo − despesas por tipo): só nos meses, igual a Relatórios › Resultado
+      let resultado: ReturnType<typeof resultadoParaIA> | null = null
+      if (p.chave === 'este_mes' || p.chave === 'mes_passado') {
+        const { data: dre, error: dreErr } = await comoUsuario.rpc('contabil_dre', { p_store_id: loja, p_ini: p.ini, p_fim: p.fim })
+        if (dreErr) console.error('financeiro-perguntar: contabil_dre', dreErr.message)
+        else if (dre) resultado = resultadoParaIA(calcularResultado(dre as DadosDre))
+      }
+      return { p, d: data as DadosFinanceiro, resultado }
     }))
     const { data: info } = await admin.from('store_settings').select('company_name').eq('id', loja).single()
     const dados = {
       loja: info?.company_name ?? 'loja',
       hoje,
-      periodos: calculados.map(({ p, d }) => periodoParaIA(p.nome, d)),
+      periodos: calculados.map(({ p, d, resultado }) => (resultado ? { ...periodoParaIA(p.nome, d), resultado_do_periodo: resultado } : periodoParaIA(p.nome, d))),
       situacao_agora: situacaoParaIA(calculados[0].d as Parameters<typeof situacaoParaIA>[0]),
     }
 

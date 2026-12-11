@@ -1,4 +1,4 @@
-// Relatórios › Resumo › "Pergunte ao financeiro": o dono pergunta em português e a IA responde
+// Relatórios › Resumo e Resultado › "Pergunte ao financeiro": o dono pergunta em português e a IA responde
 // só com os números que o sistema já calculou (hoje, ontem, semana, mês e os anteriores).
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Send, Sparkles } from 'lucide-react';
@@ -19,7 +19,8 @@ function TextoResposta({ texto }: { texto: string }) {
 
 const SUGESTOES = [
   'Quanto vendi esta semana?',
-  'Qual foi o lucro das peças este mês?',
+  'Qual foi o resultado deste mês?',
+  'Com o que mais gastei este mês?',
   'Como estou comparado com o mês passado?',
   'O que precisa da minha atenção agora?',
 ];

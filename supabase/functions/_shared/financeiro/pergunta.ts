@@ -1,6 +1,7 @@
 // "Pergunte ao financeiro": prepara os números que a IA pode usar. Sem nada de Deno (testado no vitest).
 // A IA não calcula nada importante: tudo que ela cita já vem pronto daqui (vendeu, saldo, lucro, margem).
 import { aReceber, devolvido, lancadoAMao, vendeu, type DadosFinanceiro } from './mensagem.ts'
+import type { Resultado } from '../contabilResultado.ts'
 
 type Num = number | string | null | undefined
 const n = (v: Num) => Number(v) || 0
@@ -61,6 +62,23 @@ export function periodoParaIA(nome: string, d: DadosFinanceiro) {
   }
 }
 
+/** Resultado do período (Relatórios › Resultado), já calculado por calcularResultado. */
+export function resultadoParaIA(x: Resultado) {
+  return {
+    total_vendido: x.receita,
+    custo_pecas_vendidas_do_estoque: x.custoEstoque,
+    pecas_e_insumos_comprados: x.pecasCompradas.valor,
+    sobra_depois_do_custo: x.bruto,
+    despesas_por_tipo: Object.fromEntries(x.despesas.map((l) => [l.nome, l.valor])),
+    despesas_sem_categoria: { quantidade: x.semCategoria.qtd, valor: x.semCategoria.valor },
+    total_despesas: x.totalDespesas,
+    resultado: x.resultado,
+    resultado_pct_do_vendido: x.margemPct,
+    fora_do_resultado: Object.fromEntries(x.fora.map((f) => [f.nome, f.valor])),
+    produtos_vendidos_sem_custo_no_cadastro: x.pecasSemCusto.produtos,
+  }
+}
+
 /** Situação de agora (não depende do período): fiado vencido, contas, caixa aberto de outro dia. */
 export function situacaoParaIA(d: DadosFinanceiro & { resumo: { pra_pagar?: { qtd: Num; valor: Num; ate: string } } }) {
   const cp = d.contas_proximas
@@ -96,8 +114,11 @@ export const INSTRUCOES_FINANCEIRO = `Você é o assistente financeiro de uma of
 Regras:
 - Responda em português do Brasil, curto e direto (no máximo 6 linhas), sem enrolação e sem repetir a pergunta.
 - Use SOMENTE os números do bloco DADOS. Nunca invente, nunca estime e nunca faça conta com número que não está lá.
-- Se pedirem algo que não está nos DADOS (um cliente ou produto específico, um período que não está na lista, lucro de serviços, lucro líquido), diga que esse número não está aqui e indique onde ver no sistema: Relatórios.
-- "lucro_bruto" existe só para as peças do estoque (venda menos custo das peças). Não existe lucro líquido nos dados (salários, aluguel e outras despesas não são descontados). Quando perguntarem de lucro, deixe isso claro em uma frase.
+- Se pedirem algo que não está nos DADOS (um cliente ou produto específico, um período que não está na lista, lucro só dos serviços), diga que esse número não está aqui e indique onde ver no sistema: Relatórios.
+- "lucro_bruto" em "pecas_do_estoque" é só das peças (venda menos custo das peças).
+- "resultado_do_periodo" (só em este mês e mês passado) é o resultado da loja: total vendido − custo das peças − despesas por tipo. Quando perguntarem de lucro, resultado ou gastos, use ele e diga em uma frase que é pelo que foi lançado no sistema (gasto pago fora do caixa não entra). Se "despesas_sem_categoria" tiver quantidade, avise que essas saídas ainda não foram classificadas (Relatórios › Resultado › Classificar saídas). "fora_do_resultado" (retiradas, gasto pessoal do dono, compra para o estoque) não é gasto da loja.
+- Não existe resultado de hoje, ontem ou das semanas nos dados: para esses, diga que o resultado sai por mês em Relatórios › Resultado.
+- O resultado é para acompanhar a loja, não é balanço oficial: imposto, regime, balanço e declaração são com o contador. Nunca sugira mudar regime ou forma de tributar.
 - "vendeu" = OS entregues + vendas no balcão + o que foi lançado à mão no caixa. "entrou_no_caixa" é o dinheiro que entrou de fato. "saldo_entradas_menos_saidas" não desconta retiradas.
 - Valores sempre como R$ 1.234,56. Datas como 27/11. Diferença de caixa negativa = faltou dinheiro; positiva = sobrou (escreva "faltaram R$ 12,00", nunca "-R$ 12,00").
 - Escreva texto simples para aparecer numa tela de celular: sem Markdown (nada de **, #, tabelas ou listas com -). Para listar, comece cada linha com "• ".
