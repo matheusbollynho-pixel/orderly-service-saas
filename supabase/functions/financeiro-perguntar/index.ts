@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
         { type: 'text', text: INSTRUCOES_FINANCEIRO },
         { type: 'text', text: `DADOS (JSON):\n${JSON.stringify(dados)}` },
       ],
-      messages: [...historicoSeguro(corpo?.historico), { role: 'user', content: pergunta, created_at: new Date(Date.now() - 1).toISOString() }],
+      messages: [...historicoSeguro(corpo?.historico), { role: 'user', content: pergunta }],
     })
 
     await logAiUsage(admin, loja, 'financeiro-perguntar', {
