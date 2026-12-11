@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { brl, hojeLoja, horaDeMandar, horaLoja, montarResumoFinanceiro, periodoDoResumo, variacao, type DadosFinanceiro } from '../../supabase/functions/_shared/financeiro/mensagem';
+import { brl, hojeLoja, horaDeMandar, horaDoResumoDia, horaLoja, montarResumoFinanceiro, periodoDoResumo, variacao, type DadosFinanceiro } from '../../supabase/functions/_shared/financeiro/mensagem';
 
 const zero = { caixa: { entradas: 0, saidas: 0, retiradas: 0 }, os: { qtd: 0, total: 0, desconto: 0, a_receber: 0 }, notas: { qtd: 0, total: 0, no_fiado: 0 }, fiado_vencido: { qtd: 0, valor: 0 } };
 const base = (extra: Partial<DadosFinanceiro> = {}): DadosFinanceiro => ({
@@ -96,6 +96,10 @@ describe('resumo financeiro: datas', () => {
     // mês: só dia 1º
     expect(horaDeMandar('mensal', '2027-01-01', 10, 10)).toBe(true);
     expect(horaDeMandar('mensal', '2027-01-02', 10, 10)).toBe(false);
+    // "quando fechar o caixa": reserva às 23h
+    expect(horaDoResumoDia({ financeiro_hora_diario: 19, financeiro_resumo_no_fechamento: true })).toBe(23);
+    expect(horaDoResumoDia({ financeiro_hora_diario: 19, financeiro_resumo_no_fechamento: false })).toBe(19);
+    expect(horaDoResumoDia({})).toBe(20);
   });
   it('diário = hoje; semanal = segunda a domingo da semana passada', () => {
     expect(periodoDoResumo('diario', '2026-11-27')).toEqual({ ini: '2026-11-27', fim: '2026-11-27' });

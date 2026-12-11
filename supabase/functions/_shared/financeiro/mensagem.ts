@@ -141,6 +141,12 @@ export function horaLoja(agora = Date.now()): number { return new Date(agora - 3
 export const HORAS_RESUMO_DIA = [17, 18, 19, 20, 21, 22, 23]
 export const HORAS_RESUMO_MANHA = [6, 7, 8, 9, 10, 11]
 export const HORA_PADRAO = { diario: 20, manha: 8 } as const
+/** "Quando fechar o caixa": se ninguém fechar, o robô manda nesta hora. */
+export const HORA_RESERVA_FECHAMENTO = 23
+/** Hora do fechamento do dia que vale para o robô de hora em hora. */
+export function horaDoResumoDia(l: { financeiro_hora_diario?: number | null; financeiro_resumo_no_fechamento?: boolean | null }): number {
+  return l.financeiro_resumo_no_fechamento ? HORA_RESERVA_FECHAMENTO : (l.financeiro_hora_diario ?? HORA_PADRAO.diario)
+}
 
 /**
  * O robô roda de hora em hora. Manda no dia certo (semana: segunda; mês: dia 1º) a partir da hora escolhida.

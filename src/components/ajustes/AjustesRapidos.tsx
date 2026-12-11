@@ -12,7 +12,7 @@ import { useVehicleLabel } from '@/hooks/useVehicleLabel';
 import { supabase } from '@/integrations/supabase/client';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
-import { HORA_PADRAO, HORAS_RESUMO_DIA, HORAS_RESUMO_MANHA, hojeLoja, montarResumoFinanceiro, type DadosFinanceiro } from '../../../supabase/functions/_shared/financeiro/mensagem';
+import { HORA_PADRAO, HORA_RESERVA_FECHAMENTO, HORAS_RESUMO_DIA, HORAS_RESUMO_MANHA, hojeLoja, montarResumoFinanceiro, type DadosFinanceiro } from '../../../supabase/functions/_shared/financeiro/mensagem';
 import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../../../supabase/functions/_shared/contabilResultado';
 
 type SettingsHook = ReturnType<typeof useStoreSettings>;
@@ -56,6 +56,7 @@ export function AlertasBoletoCard() {
   const [resumoSemana, setResumoSemana] = useState(false);
   const [resumoMes, setResumoMes] = useState(false);
   const [horaDia, setHoraDia] = useState<number>(HORA_PADRAO.diario);
+  const [noFechamento, setNoFechamento] = useState(false);
   const [horaManha, setHoraManha] = useState<number>(HORA_PADRAO.manha);
   const [tituloPrevia, setTituloPrevia] = useState('Exemplo do resumo de hoje');
   const [previa, setPrevia] = useState<string | null>(null);
@@ -63,7 +64,7 @@ export function AlertasBoletoCard() {
 
   useEffect(() => {
     if (!settings) return;
-    const s = settings as { alerta_validade_whatsapp?: boolean; financeiro_resumo_diario?: boolean; financeiro_resumo_semanal?: boolean; financeiro_resumo_mensal?: boolean; financeiro_hora_diario?: number | null; financeiro_hora_manha?: number | null };
+    const s = settings as { alerta_validade_whatsapp?: boolean; financeiro_resumo_diario?: boolean; financeiro_resumo_semanal?: boolean; financeiro_resumo_mensal?: boolean; financeiro_hora_diario?: number | null; financeiro_hora_manha?: number | null; financeiro_resumo_no_fechamento?: boolean; usa_abertura_caixa?: boolean };
     setDono(settings.boleto_notify_phone_1 || '');
     setFinanceiro(settings.boleto_notify_phone_2 || '');
     setValidade(s.alerta_validade_whatsapp !== false);
@@ -72,6 +73,7 @@ export function AlertasBoletoCard() {
     setResumoMes(!!s.financeiro_resumo_mensal);
     setHoraDia(s.financeiro_hora_diario ?? HORA_PADRAO.diario);
     setHoraManha(s.financeiro_hora_manha ?? HORA_PADRAO.manha);
+    setNoFechamento(!!s.financeiro_resumo_no_fechamento);
   }, [settings]);
 
   // Prévia: o mesmo texto que o robô manda, com os números de hoje (não envia nada)
@@ -116,6 +118,7 @@ export function AlertasBoletoCard() {
   };
 
   if (!isOwner) return null;
+  const usaCaixa = !!(settings as { usa_abertura_caixa?: boolean } | null)?.usa_abertura_caixa;
   const soDigitos = (v: string) => v.replace(/\D/g, '');
 
   return (
@@ -141,7 +144,7 @@ export function AlertasBoletoCard() {
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5 h-4 w-4" checked={resumoDia} onChange={(e) => setResumoDia(e.target.checked)} />
           <span>
-            Fechamento do dia, às {horaDia}h
+            Fechamento do dia, {noFechamento ? 'quando fechar o caixa' : `às ${horaDia}h`}
             <span className="block text-xs text-muted-foreground">Quanto vendeu, entrou por forma de pagamento, saiu, lucro das peças e o que precisa de atenção. Dia sem movimento não manda.</span>
           </span>
         </label>
@@ -162,10 +165,14 @@ export function AlertasBoletoCard() {
         {resumoDia && (
           <div className="space-y-1">
             <Label htmlFor="hora-resumo-dia">Horário do fechamento do dia</Label>
-            <select id="hora-resumo-dia" className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" value={horaDia} onChange={(e) => setHoraDia(Number(e.target.value))}>
-              {HORAS_RESUMO_DIA.map((h) => <option key={h} value={h}>{h}h</option>)}
+            <select id="hora-resumo-dia" className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm" value={noFechamento ? 'fechamento' : String(horaDia)}
+              onChange={(e) => { const v = e.target.value; setNoFechamento(v === 'fechamento'); if (v !== 'fechamento') setHoraDia(Number(v)); }}>
+              {(usaCaixa || noFechamento) && <option value="fechamento">Quando fechar o caixa</option>}
+              {HORAS_RESUMO_DIA.map((h) => <option key={h} value={String(h)}>{h}h</option>)}
             </select>
-            <p className="text-xs text-muted-foreground">Escolha um horário após o fechamento do estabelecimento, para o dia já estar completo.</p>
+            <p className="text-xs text-muted-foreground">{noFechamento
+              ? `Sai assim que o caixa do dia for fechado. Se ninguém fechar, sai às ${HORA_RESERVA_FECHAMENTO}h. Caixa fechado só na manhã seguinte não manda de novo.`
+              : 'Escolha um horário após o fechamento do estabelecimento, para o dia já estar completo.'}</p>
           </div>
         )}
         {(resumoSemana || resumoMes) && (
@@ -187,7 +194,7 @@ export function AlertasBoletoCard() {
         onClick={() => saveSettings({
           boleto_notify_phone_1: dono || null, boleto_notify_phone_2: financeiro || null, alerta_validade_whatsapp: validade,
           financeiro_resumo_diario: resumoDia, financeiro_resumo_semanal: resumoSemana, financeiro_resumo_mensal: resumoMes,
-          financeiro_hora_diario: horaDia, financeiro_hora_manha: horaManha,
+          financeiro_hora_diario: horaDia, financeiro_hora_manha: horaManha, financeiro_resumo_no_fechamento: noFechamento,
         } as Partial<StoreSettings>)}>
         {saving ? 'Salvando...' : 'Salvar'}
       </Button>

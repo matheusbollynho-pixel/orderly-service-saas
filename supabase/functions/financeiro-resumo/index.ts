@@ -1,5 +1,6 @@
 // Resumo financeiro no WhatsApp do dono. O cron chama de hora em hora e cada loja recebe na hora que escolheu
-// (Brasília; padrão 20h para o dia e 8h para semana/mês — ver horaDeMandar):
+// (Brasília; padrão 20h para o dia e 8h para semana/mês — ver horaDeMandar).
+// "Quando fechar o caixa": o gatilho do fechamento chama { tipo: 'diario', loja } na hora; reserva às 23h.
 //   { tipo: 'diario' }  → o dia de hoje (hora: financeiro_hora_diario)
 //   { tipo: 'semanal' } → segunda: a semana passada, segunda a domingo (hora: financeiro_hora_manha)
 //   { tipo: 'mensal' }  → dia 1º: o resultado do mês passado (vendas − custo − despesas, Relatórios › Resultado) (hora: financeiro_hora_manha)
@@ -7,7 +8,7 @@
 // marcada antes de enviar (cron repetido não duplica). Sem movimento e sem alerta = não manda nada.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { sendWhatsAppText, normalizeBrPhone, type StoreWhatsAppConfig } from '../_shared/whatsapp.ts'
-import { hojeLoja, horaDeMandar, horaLoja, montarResumoFinanceiro, periodoDoResumo, type DadosFinanceiro } from '../_shared/financeiro/mensagem.ts'
+import { hojeLoja, horaDeMandar, horaDoResumoDia, horaLoja, montarResumoFinanceiro, periodoDoResumo, type DadosFinanceiro } from '../_shared/financeiro/mensagem.ts'
 import { calcularResultado, mesAnterior, montarResultadoMensal, type DadosDre } from '../_shared/contabilResultado.ts'
 
 const supabase = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
@@ -31,6 +32,7 @@ interface Loja {
   financeiro_mensal_enviado_em: string | null
   financeiro_hora_diario: number | null
   financeiro_hora_manha: number | null
+  financeiro_resumo_no_fechamento: boolean | null
 }
 
 type Tipo = 'diario' | 'semanal' | 'mensal'
@@ -52,11 +54,14 @@ async function mensagemMensal(loja: Loja, hoje: string): Promise<string | null |
     loja.company_name || 'Minha loja', mes)
 }
 
-async function processarLoja(loja: Loja, tipo: Tipo, hoje: string, hora: number): Promise<'enviado' | 'nada' | 'pulado' | 'fora_da_hora'> {
+async function processarLoja(loja: Loja, tipo: Tipo, hoje: string, hora: number, noFechamento = false): Promise<'enviado' | 'nada' | 'pulado' | 'fora_da_hora'> {
   const ligado = loja[LIGA[tipo]]
   const marca = MARCA[tipo]
   if (!ligado) return 'pulado'
-  if (!horaDeMandar(tipo, hoje, hora, tipo === 'diario' ? loja.financeiro_hora_diario : loja.financeiro_hora_manha)) return 'fora_da_hora'
+  if (noFechamento) {
+    // Chamado pelo fechamento do caixa: só vale para quem escolheu "quando fechar o caixa"
+    if (tipo !== 'diario' || !loja.financeiro_resumo_no_fechamento) return 'pulado'
+  } else if (!horaDeMandar(tipo, hoje, hora, tipo === 'diario' ? horaDoResumoDia(loja) : loja.financeiro_hora_manha)) return 'fora_da_hora'
   if (loja[marca] === hoje) return 'pulado'
   if (!loja.boleto_notify_phone_1) return 'pulado'
   if (!loja.whatsapp_instance_url && loja.id !== LEGACY_DEFAULT_STORE_ID) return 'pulado'
@@ -90,26 +95,29 @@ Deno.serve(async (req) => {
   const segredo = Deno.env.get('CRON_SECRET')
   if (!segredo || req.headers.get('x-cron-secret') !== segredo) return json({ error: 'forbidden' }, 403)
   try {
-    const corpo = await req.json().catch(() => ({})) as { tipo?: string }
+    const corpo = await req.json().catch(() => ({})) as { tipo?: string; loja?: string }
     const tipo: Tipo | null = corpo.tipo === 'semanal' || corpo.tipo === 'diario' || corpo.tipo === 'mensal' ? corpo.tipo : null
     if (!tipo) return json({ error: 'tipo deve ser diario, semanal ou mensal' }, 400)
+    const loja = typeof corpo.loja === 'string' && /^[0-9a-f-]{36}$/i.test(corpo.loja) ? corpo.loja : null
+    if (corpo.loja !== undefined && (!loja || tipo !== 'diario')) return json({ error: 'loja só vale com tipo diario' }, 400)
     const hoje = hojeLoja()
     const hora = horaLoja()
     const { data: lojas, error } = await supabase
       .from('store_settings')
-      .select('id, company_name, boleto_notify_phone_1, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em, financeiro_resumo_mensal, financeiro_mensal_enviado_em, financeiro_hora_diario, financeiro_hora_manha')
+      .select('id, company_name, boleto_notify_phone_1, whatsapp_provider, whatsapp_instance_url, whatsapp_instance_token, financeiro_resumo_diario, financeiro_resumo_semanal, financeiro_diario_enviado_em, financeiro_semanal_enviado_em, financeiro_resumo_mensal, financeiro_mensal_enviado_em, financeiro_hora_diario, financeiro_hora_manha, financeiro_resumo_no_fechamento')
       .eq('active', true)
       .eq(LIGA[tipo], true)
+      .match(loja ? { id: loja } : {})
     if (error) throw error
 
     const resultado = { enviado: 0, nada: 0, pulado: 0, fora_da_hora: 0 }
-    for (const loja of (lojas ?? []) as Loja[]) {
-      const r = await processarLoja(loja, tipo, hoje, hora)
+    for (const l of (lojas ?? []) as Loja[]) {
+      const r = await processarLoja(l, tipo, hoje, hora, !!loja)
       resultado[r]++
       // Sem rajada: espaça entre lojas que receberam
       if (r === 'enviado') await sleep(3000 + Math.random() * 4000)
     }
-    return json({ ok: true, tipo, hoje, hora, ...resultado })
+    return json({ ok: true, tipo, hoje, hora, ...(loja ? { fechamento: true } : {}), ...resultado })
   } catch (err) {
     console.error('financeiro-resumo error:', err)
     return json({ error: String(err) }, 500)
