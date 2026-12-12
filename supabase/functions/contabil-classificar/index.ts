@@ -50,7 +50,8 @@ Regras:
 - Use só a descrição e os exemplos que a própria loja já classificou. Não invente o que não está escrito.
 - O valor NÃO diz o que foi: nunca escolha a categoria pelo valor (ex.: R$ 7 não quer dizer mototáxi). A mesma descrição tem que ter a mesma resposta, qualquer que seja o valor.
 - Só um nome de pessoa ou de empresa, com ou sem "SAIDA"/"RETIRADA" antes (ex.: "SAMUEL", "SAIDA MATHEUS", "SAIDA BANDARA"), sem dizer o que foi: nao_sei, a não ser que os exemplos da loja mostrem esse mesmo nome com uma categoria.
-- "VALE" + nome, "PAGAMENTO" + nome de funcionário: pessoal.
+- "VALE" + nome, "PAGAMENTO" + nome de funcionário: pessoal. O nome da loja (campo loja.nome, ex.: "BANDARA") e o do dono não são funcionário.
+- Descrição que cita uma peça ou serviço junto de "PAGAMENTO" ou de um nome (ex.: "PAGAMENTO EMBREAGEM BANDARA"): nao_sei (pode ser peça para cliente ou gasto do dono).
 - Fornecedor de peças, "PEÇAS", óleo, insumo: pecas_servico, a não ser que a loja controle estoque e os exemplos mostrem que ela usa estoque para esse fornecedor.
 - Estopa, graxa, limpa contato, desengripante, fita, abraçadeira e outros insumos usados no serviço: pecas_servico (não é limpeza da loja).
 - Gasolina, óleo ou peça que cita modelo, cor ou placa de moto (ex.: "GASOLINA DA FAN 160 VERMELHA", "GASOLINA BIZ 100"): é compra para a moto de um cliente, pecas_servico. Gasolina sem citar moto: transporte.
