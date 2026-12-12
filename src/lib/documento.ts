@@ -37,3 +37,15 @@ export function docDaNota(v: string | null | undefined): string | null {
 export function cpfAceitoNaOS(v: string | null | undefined): boolean {
   return cpfValido(v) || cpfSemDocumento(v);
 }
+
+/**
+ * Telefone brasileiro para WhatsApp: DDD + número (10 ou 11 dígitos), com ou sem o 55 na frente.
+ * Recusa DDD começando com 0, todos os dígitos iguais ("00000000000") e número com dígito a mais
+ * (ex.: "312983145332", que o WhatsApp recusa como "not on WhatsApp").
+ */
+export function telefoneBrValido(v: string | null | undefined): boolean {
+  let d = digitos(v);
+  if (d.startsWith('55') && (d.length === 12 || d.length === 13)) d = d.slice(2);
+  if (d.length !== 10 && d.length !== 11) return false;
+  return !d.startsWith('0') && !/^(\d)\1+$/.test(d);
+}

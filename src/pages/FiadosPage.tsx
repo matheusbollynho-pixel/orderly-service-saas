@@ -1,6 +1,7 @@
 import { matchesSearch } from '@/lib/textSearch';
 import { useState, useMemo, useRef } from 'react';
 import { mesmoDevedor } from '@/lib/mesmoDevedor';
+import { telefoneBrValido } from '@/lib/documento';
 import { useFiados, Fiado, FiadoItem, CreateFiadoInput } from '@/hooks/useFiados';
 import { useTeamMembers } from '@/hooks/useTeamMembers';
 import { useInventory } from '@/hooks/useInventory';
@@ -279,6 +280,7 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
   const handleCreateFiado = async () => {
     if (!newForm.client_name.trim()) { toast.error('Nome do cliente é obrigatório'); return; }
     if (!newForm.client_phone.trim()) { toast.error('Telefone do cliente é obrigatório'); return; }
+    if (!telefoneBrValido(newForm.client_phone)) { toast.error('Telefone inválido: use DDD + número, ex.: (75) 99999-9999'); return; }
     if (!newForm.client_cpf.trim()) { toast.error('CPF do cliente é obrigatório'); return; }
     if (!newForm.due_date) { toast.error('Data de vencimento é obrigatória'); return; }
     if (newItemsTotal <= 0) { toast.error('Adicione pelo menos um item com valor'); return; }

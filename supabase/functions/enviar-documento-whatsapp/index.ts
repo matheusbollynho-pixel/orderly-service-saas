@@ -102,6 +102,14 @@ Deno.serve(async (req: Request) => {
         headers: { 'Content-Type': 'application/json', ...corsHeaders },
       });
     }
+    // Dígito a mais (ex.: "312983145332" virava 55312983145332): o WhatsApp recusa
+    // como "not on WhatsApp". Celular/fixo do Brasil com 55 tem 12 ou 13 dígitos.
+    if (numero.length > 13) {
+      return new Response(JSON.stringify({ success: false, error: 'Telefone do cliente inválido (dígito a mais). Corrija o cadastro: DDD + número. Envio cancelado.' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders },
+      });
+    }
 
     console.log('✅ Payload válido para:', payload.to);
 
@@ -163,7 +171,7 @@ Deno.serve(async (req: Request) => {
     };
 
     const requestBody: Record<string, unknown> = {
-      number: payload.to,
+      number: numero, // o mesmo número que passou na checagem acima (com 55)
     };
 
     if (payload.fileUrl) {
