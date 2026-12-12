@@ -15,6 +15,10 @@ import { useTipoDoCliente, useTiposCliente } from '@/hooks/useTiposCliente';
 import { digitadoParaCliente, economiaUnit, precoParaCliente, servicoParaCliente, tipoEmDia } from '@/lib/precoCliente';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { custoDoEstoqueNaOs, fracaoDaEmbalagem, origemPadrao, qtdEstoque, textoParte, unidadesDoConteudo, type Origem } from '@/lib/almoxarifado';
+import { FORMAS_COMPRA, useComprasDaOs, useLancarCompraOs, type FormaCompra } from '@/hooks/useCompraParaOs';
+
+const nomeForma = (f: string | null | undefined) => FORMAS_COMPRA.find((x) => x.id === f)?.nome ?? (f || '');
+const numero = (s: string) => parseFloat(String(s).replace(',', '.')) || 0;
 
 // Campos do almoxarifado que ainda não estão nos tipos gerados do banco
 type ProdutoAlmox = InventoryProduct & { uso?: string | null; conteudo_qtd?: number | null; conteudo_unidade?: string | null; stock_almox?: number | null };
@@ -38,6 +42,8 @@ interface MaterialsNoteProps {
   onUpdateMaterial: (id: string, field: string, value: string) => void;
   /** Cliente da OS: se tiver tipo (Lojista etc.), peça/serviço saem com o preço dele */
   clientId?: string | null;
+  /** OS aberta: permite "Comprei fora" (item + saída no caixa ligados) */
+  orderId?: string;
   disabled?: boolean;
   loadingAdd?: boolean;
   loadingUpdate?: boolean;
@@ -52,6 +58,7 @@ export function MaterialsNote({
   onRemoveMaterial,
   onUpdateMaterial,
   clientId,
+  orderId,
   disabled = false,
   loadingAdd = false,
   loadingUpdate = false,
@@ -60,6 +67,16 @@ export function MaterialsNote({
   // Sem a permissão "Editar ou remover itens da OS": só adiciona (o banco também confere)
   const { permissions } = useStore();
   const podeEditar = permissions.editar_itens_os !== false;
+  // Compra feita fora para esta moto: só quem lança no caixa vê o custo e lança a compra
+  const usaCompra = !!orderId && permissions.caixa !== false;
+  const { data: compras = [] } = useComprasDaOs(orderId, usaCompra);
+  const lancarCompra = useLancarCompraOs();
+  const compraDoItem = new Map(compras.filter((c) => c.material_compra_id).map((c) => [c.material_compra_id!, c]));
+  const comprasSemItem = compras.filter((c) => !c.material_compra_id || !materiais.some((m) => m.id === c.material_compra_id));
+  const totalCompras = compras.reduce((s, c) => s + c.amount, 0);
+  const [compra, setCompra] = useState<{ ligada: boolean; custo: string; forma: FormaCompra }>({ ligada: false, custo: '', forma: 'dinheiro' });
+  // Item já lançado: "Comprei fora" depois
+  const [compraItem, setCompraItem] = useState<{ id: string; custo: string; forma: FormaCompra } | null>(null);
   // Login de um mecânico/capoteiro: o item novo já sai no nome dele
   const eu = useColaboradorLogado();
   const meuMecanico = eu?.tipo === 'mecanico' ? eu.id : undefined;
@@ -190,6 +207,21 @@ export function MaterialsNote({
   const mecanicosAtivos = mecanicos.filter((m) => m.active);
   const precisaRetirou = almoxNoItem && origem === 'almox' && mecanicosAtivos.length > 0;
   const limparParte = () => setParte({ fracao: null, medida: '', unidade: prodAlmox?.conteudo_unidade || '' });
+  // "Comprei fora" só vale para peça digitada (não do estoque, não serviço)
+  const compraNoNovo = usaCompra && !newMaterial.product_id && !newMaterial.is_service;
+
+  const removerItem = (m: Material) => {
+    const c = compraDoItem.get(m.id);
+    if (c && !window.confirm(`Este item tem uma compra de R$ ${brl(c.amount)} lançada no caixa.\n\nTirar o item da OS não devolve esse dinheiro ao caixa: se a compra foi engano, estorne no Caixa.\n\nTirar o item mesmo assim?`)) return;
+    onRemoveMaterial(m.id);
+  };
+
+  const lancarCompraDoItem = (m: Material) => {
+    if (!compraItem || compraItem.id !== m.id) return;
+    const custo = numero(compraItem.custo);
+    if (custo <= 0) { toast.error('Informe quanto a loja pagou.'); return; }
+    lancarCompra.mutate({ orderId: orderId!, custo, forma: compraItem.forma, materialId: m.id }, { onSuccess: () => setCompraItem(null) });
+  };
 
   const handleAddMaterial = () => {
     if (precisaRetirou && !retirou) {
@@ -250,6 +282,11 @@ export function MaterialsNote({
       toast.error('Selecione o mecânico responsável pelo serviço antes de adicionar.');
       return;
     }
+    const comCompra = compraNoNovo && compra.ligada;
+    if (comCompra && numero(compra.custo) <= 0) {
+      toast.error('Informe quanto a loja pagou na compra.');
+      return;
+    }
 
     const digitado = parseFloat(newMaterial.valor) || 0;
     // Serviço de cliente com tipo (ex.: Lojista 10%) sai com o desconto, se o tipo vale no serviço
@@ -276,6 +313,28 @@ export function MaterialsNote({
     if (newMaterial.mechanic_id) payload.mechanic_id = newMaterial.mechanic_id;
     if (newMaterial.product_id) payload.product_id = newMaterial.product_id;
     Object.assign(payload, extrasAlmox);
+
+    if (comCompra) {
+      // Item e saída do caixa juntos (tudo ou nada); a tela só limpa se deu certo
+      lancarCompra.mutate({
+        orderId: orderId!,
+        custo: numero(compra.custo),
+        forma: compra.forma,
+        descricao: newMaterial.descricao,
+        valor: valorFinal,
+        quantidade: newMaterial.quantidade,
+        mechanicId: newMaterial.mechanic_id ?? null,
+        precoTabela: destaque?.preco_tabela ?? null,
+        tipoPreco: destaque?.tipo_preco ?? null,
+      }, {
+        onSuccess: () => {
+          setNewMaterial(vazio());
+          setCompra({ ligada: false, custo: '', forma: compra.forma });
+          setShowSuggestions(false);
+        },
+      });
+      return;
+    }
 
     onAddMaterial(payload);
 
@@ -334,6 +393,9 @@ export function MaterialsNote({
                     {economiaUnit(material, Number(material.valor) || 0) > 0 && (
                       <span className="rounded bg-emerald-500/15 px-1.5 text-[10px] font-semibold text-emerald-500 flex-shrink-0">Preço {material.tipo_preco}</span>
                     )}
+                    {compraDoItem.has(material.id) && (
+                      <span className="rounded bg-amber-500/15 px-1.5 text-[10px] font-semibold text-amber-500 flex-shrink-0">comprado fora</span>
+                    )}
                   </div>
                   <div className="col-span-2 text-sm text-muted-foreground">
                     {economiaUnit(material, Number(material.valor) || 0) > 0 && (
@@ -348,7 +410,7 @@ export function MaterialsNote({
                       size="sm"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onRemoveMaterial(material.id);
+                        removerItem(material);
                       }}
                       disabled={disabled}
                       className="h-7 w-7 p-0 text-[#C1272D] hover:text-red-600 hover:bg-red-50/10"
@@ -367,6 +429,48 @@ export function MaterialsNote({
                     {(material as { retirado_por?: string | null }).retirado_por && (
                       <p className="text-xs text-muted-foreground">Retirado do almoxarifado por <strong>{(material as { retirado_por?: string | null }).retirado_por}</strong></p>
                     )}
+                    {/* Compra feita fora para esta moto */}
+                    {usaCompra && (() => {
+                      const c = compraDoItem.get(material.id);
+                      if (c) {
+                        const cobrado = (Number(material.valor) || 0) * numero(material.quantidade);
+                        return (
+                          <p className="text-xs text-muted-foreground">
+                            Comprado fora: a loja pagou <strong className="text-foreground">R$ {brl(c.amount)}</strong> ({nomeForma(c.payment_method)}, saiu do caixa)
+                            {' · '}ganho no item: <strong className={cobrado - c.amount < 0 ? 'text-red-500' : 'text-emerald-500'}>R$ {brl(cobrado - c.amount)}</strong>
+                          </p>
+                        );
+                      }
+                      if (material.product_id || material.is_service || disabled || !String(material.id).match(/^[0-9a-f-]{36}$/i)) return null;
+                      if (compraItem?.id !== material.id) {
+                        return (
+                          <button type="button" onClick={() => setCompraItem({ id: material.id, custo: '', forma: compra.forma })}
+                            className="text-xs font-medium text-amber-500 underline">
+                            Comprei fora para esta moto: lançar a compra no caixa
+                          </button>
+                        );
+                      }
+                      return (
+                        <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 space-y-2">
+                          <p className="text-xs font-semibold text-foreground">Quanto a loja pagou por este item?</p>
+                          <div className="flex flex-wrap items-end gap-2">
+                            <Input inputMode="decimal" placeholder="0,00" value={compraItem.custo} autoFocus
+                              onChange={(e) => setCompraItem({ ...compraItem, custo: e.target.value.replace(/[^\d.,]/g, '') })}
+                              className="h-8 w-24 text-xs text-right bg-muted/50 border-border/50" />
+                            <Select value={compraItem.forma} onValueChange={(v) => setCompraItem({ ...compraItem, forma: v as FormaCompra })}>
+                              <SelectTrigger className="h-8 w-28 text-xs bg-muted/50 border-border/50"><SelectValue /></SelectTrigger>
+                              <SelectContent>{FORMAS_COMPRA.map((f) => <SelectItem key={f.id} value={f.id}>{f.nome}</SelectItem>)}</SelectContent>
+                            </Select>
+                            <Button type="button" size="sm" className="h-8 bg-[#C1272D] hover:bg-red-700" disabled={lancarCompra.isPending}
+                              onClick={() => lancarCompraDoItem(material)}>
+                              {lancarCompra.isPending ? 'Lançando...' : 'Lançar no caixa'}
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" className="h-8" onClick={() => setCompraItem(null)}>Cancelar</Button>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">Vira uma saída no caixa de hoje, como "Peças e insumos", ligada a esta OS.</p>
+                        </div>
+                      );
+                    })()}
                     {/* Item digitado à mão (não veio do estoque): dá para corrigir o nome */}
                     {!material.product_id && (
                       <div>
@@ -499,6 +603,18 @@ export function MaterialsNote({
           </div>
         )}
 
+        {usaCompra && compras.length > 0 && (
+          <div className="mb-4 px-2 text-[11px] text-muted-foreground space-y-0.5">
+            <p>
+              Compras de fora para esta moto (saíram do caixa): <strong className="text-foreground">R$ {brl(totalCompras)}</strong>
+              {' · '}total menos as compras: <strong className="text-foreground">R$ {brl(total - totalCompras)}</strong>
+            </p>
+            {comprasSemItem.map((c) => (
+              <p key={c.id}>• {c.description} — R$ {brl(c.amount)} ({nomeForma(c.payment_method)}){c.material_compra_id ? '' : ', sem item na OS'}</p>
+            ))}
+          </div>
+        )}
+
         {!disabled && (
           <div className="border-t border-border/30 pt-4 space-y-3">
             <h4 className="font-semibold text-foreground text-sm">Adicionar novo material</h4>
@@ -618,6 +734,39 @@ export function MaterialsNote({
                   <span className="text-xs text-emerald-500">{tipoOS!.nome}: sai R$ {brl(finalDoNovo(parseFloat(newMaterial.valor) || 0))}</span>
                 )}
               </div>
+              {compraNoNovo && (
+                <div className={`rounded-md border p-2 space-y-2 ${compra.ligada ? 'border-amber-500/40 bg-amber-500/5' : 'border-border/50 bg-muted/30'}`}>
+                  <label className="flex items-center gap-2 text-xs font-medium text-foreground">
+                    <Checkbox checked={compra.ligada} onCheckedChange={(c) => setCompra({ ...compra, ligada: Boolean(c) })} className="h-4 w-4" />
+                    Comprei fora para esta moto (gasolina, peça que a loja não tem)
+                  </label>
+                  {compra.ligada && (
+                    <>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <div>
+                          <label className="text-xs font-semibold text-foreground block mb-1">A loja pagou (R$) <span className="text-destructive">*</span></label>
+                          <Input inputMode="decimal" placeholder="0,00" value={compra.custo}
+                            onChange={(e) => setCompra({ ...compra, custo: e.target.value.replace(/[^\d.,]/g, '') })}
+                            className="h-8 w-24 text-xs text-right bg-muted/50 border-border/50" />
+                        </div>
+                        <div>
+                          <label className="text-xs font-semibold text-foreground block mb-1">Pagou com</label>
+                          <Select value={compra.forma} onValueChange={(v) => setCompra({ ...compra, forma: v as FormaCompra })}>
+                            <SelectTrigger className="h-8 w-28 text-xs bg-muted/50 border-border/50"><SelectValue /></SelectTrigger>
+                            <SelectContent>{FORMAS_COMPRA.map((f) => <SelectItem key={f.id} value={f.id}>{f.nome}</SelectItem>)}</SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        O item entra na OS com o valor para o cliente e a compra sai do caixa de hoje como "Peças e insumos", ligada a esta OS.
+                        {numero(compra.custo) > 0 && numero(newMaterial.valor) > 0 && (
+                          <> Ganho no item: <strong className="text-foreground">R$ {brl(finalDoNovo(numero(newMaterial.valor)) * (numero(newMaterial.quantidade) || 1) - numero(compra.custo))}</strong>.</>
+                        )}
+                      </p>
+                    </>
+                  )}
+                </div>
+              )}
               {almoxNoItem && (
                 <div className="rounded-md border border-border/50 bg-muted/30 p-2 space-y-2">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -735,10 +884,10 @@ export function MaterialsNote({
                 <Button
                   type="button"
                   onClick={handleAddMaterial}
-                  disabled={disabled || loadingAdd}
+                  disabled={disabled || loadingAdd || lancarCompra.isPending}
                   className="h-8 bg-[#C1272D] hover:bg-red-700"
                 >
-                  {loadingAdd ? 'Salvando...' : '+ Adicionar'}
+                  {loadingAdd || lancarCompra.isPending ? 'Salvando...' : compraNoNovo && compra.ligada ? '+ Adicionar e lançar compra' : '+ Adicionar'}
                 </Button>
               </div>
             </div>

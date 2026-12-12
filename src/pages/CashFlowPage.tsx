@@ -5,6 +5,7 @@ import { BotaoVale, ValesAbertos } from '@/components/caixa/Vales';
 import { TurnoCaixa } from '@/components/caixa/TurnoCaixa';
 import { matchesSearch } from '@/lib/textSearch';
 import { SelectCategoria } from '@/components/relatorios/ClassificarSaidas';
+import { filtrarOs, useLancarCompraOs, useOsParaCompra, type FormaCompra, type OsParaCompra } from '@/hooks/useCompraParaOs';
 import { supabase } from '@/integrations/supabase/client';
 import { useState, useEffect, useRef } from 'react';
 import { useCashFlow, useCashFlowPeriod } from '@/hooks/useCashFlow';
@@ -74,6 +75,12 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
   const [entrySourceFilter, setEntrySourceFilter] = useState<'all' | 'without-os' | 'os-only' | 'online'>('all');
   const [vendaOnlineManual, setVendaOnlineManual] = useState(false);
   const [selectedProductId, setSelectedProductId] = useState<string | undefined>(undefined);
+  // Saída que foi compra para a moto de uma OS: liga à OS e, se quiser, já põe o item nela
+  const [osCompra, setOsCompra] = useState<OsParaCompra | null>(null);
+  const [buscaOs, setBuscaOs] = useState('');
+  const [listaOsAberta, setListaOsAberta] = useState(false);
+  const [cobrarNaOs, setCobrarNaOs] = useState('');
+  const lancarCompra = useLancarCompraOs();
   const [productSuggestions, setProductSuggestions] = useState<InventoryProduct[]>([]);
   const [showProductSuggestions, setShowProductSuggestions] = useState(false);
   const productSuggestionsRef = useRef<HTMLDivElement>(null);
@@ -127,6 +134,8 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
     transactionDate: '',
     categoriaContabil: '',
   });
+  const { data: osLista = [] } = useOsParaCompra(showForm && formData.type === 'saida');
+  const osFiltradas = filtrarOs(osLista, buscaOs);
 
   // Saída: ao sair da descrição, repete o tipo de despesa da última saída igual que já foi classificada
   const sugerirTipoDespesa = async () => {
@@ -193,7 +202,29 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
 
     const todayDate = getLocalDate();
 
-    if (selectedProductId && formData.type === 'entrada') {
+    if (formData.type === 'saida' && osCompra) {
+      // Compra para a moto de uma OS: o banco grava a saída (e o item na OS, se for cobrar) de uma vez
+      const qtyNum = parseFloat(formData.quantity) || 1;
+      const custo = qtyNum * (parseFloat(formData.amount) || 0);
+      const cobrar = cobrarNaOs.trim() ? parseFloat(cobrarNaOs.replace(',', '.')) : null;
+      if (cobrar !== null && !(cobrar >= 0)) {
+        toast.error('Valor para o cliente inválido.');
+        return;
+      }
+      const forma = (['dinheiro', 'pix', 'cartao'].includes(formData.payment_method) ? formData.payment_method : 'dinheiro') as FormaCompra;
+      try {
+        await lancarCompra.mutateAsync({
+          orderId: osCompra.id,
+          custo,
+          forma,
+          descricao: formData.description.trim(),
+          valor: cobrar,
+          quantidade: Number.isInteger(qtyNum) ? String(qtyNum).padStart(2, '0') : String(qtyNum),
+        });
+      } catch {
+        return; // o aviso de erro já aparece; o formulário fica como está
+      }
+    } else if (selectedProductId && formData.type === 'entrada') {
       const qty = parseFloat(formData.quantity) || 1;
       const unitPrice = parseFloat(formData.amount) || 0;
       // Dá baixa no estoque e pega o ID do movimento
@@ -258,6 +289,9 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
     });
     setSelectedProductId(undefined);
     setVendaOnlineManual(false);
+    setOsCompra(null);
+    setBuscaOs('');
+    setCobrarNaOs('');
     setShowForm(false);
   };
 
@@ -596,7 +630,8 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
                     {entry.type === 'entrada' ? '+' : '-'}
                     {formatCurrency(Math.abs(entry.amount))}
                   </span>
-                  {podeEstornar && !entry.order_id && !entry.balcao_order_id && !entry.encomenda_id && !entry.payment_id &&
+                  {/* Saída ligada a OS (compra para a moto) também estorna aqui; pagamento de OS se corrige na OS */}
+                  {podeEstornar && (!entry.order_id || entry.type === 'saida') && !entry.balcao_order_id && !entry.encomenda_id && !entry.payment_id &&
                     !entry.estorno_de && !entry.estornado_em && (
                     <Button
                       variant="ghost"
@@ -901,14 +936,68 @@ export function CashFlowPage({ onSelectOrder, onSelectBalcaoOrder, foco, onFocoU
 
                   {formData.type === 'saida' && (
                     <div className="space-y-1">
+                      <Label>É para uma OS? <span className="font-normal text-muted-foreground">(compra para a moto do cliente: gasolina, peça que a loja não tem)</span></Label>
+                      {osCompra ? (
+                        <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2 space-y-2">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="font-medium">{osCompra.equipment || 'OS'}{osCompra.client_name ? ` · ${osCompra.client_name}` : ''}</span>
+                            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { setOsCompra(null); setCobrarNaOs(''); }}>Trocar</Button>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span>Pôr o item na OS cobrando do cliente R$</span>
+                            <input
+                              type="text" inputMode="decimal" placeholder="0,00" value={cobrarNaOs}
+                              onChange={(e) => { const v = e.target.value; if (v === '' || /^\d*[.,]?\d{0,2}$/.test(v)) setCobrarNaOs(v); }}
+                              className="flex h-8 w-24 rounded-md border border-input bg-transparent px-2 py-1 text-right text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                            />
+                            {(parseFloat(formData.quantity) || 1) !== 1 && <span className="text-muted-foreground">por unidade</span>}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            {cobrarNaOs.trim()
+                              ? 'A saída fica ligada à OS e o item entra nela com esse valor.'
+                              : 'Deixe vazio para só ligar a saída à OS (o item você põe na OS depois).'}
+                            {' '}Tipo de despesa: Peças e insumos.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="relative">
+                          <Input
+                            placeholder="Não é para OS. Para ligar, busque pela placa, moto ou cliente..."
+                            value={buscaOs}
+                            onChange={(e) => { setBuscaOs(e.target.value); setListaOsAberta(true); }}
+                            onFocus={() => setListaOsAberta(true)}
+                            onBlur={() => setTimeout(() => setListaOsAberta(false), 150)}
+                            autoComplete="off"
+                          />
+                          {listaOsAberta && (
+                            <div className="absolute top-full left-0 right-0 z-[100] mt-1 rounded-md border border-border bg-popover shadow-lg max-h-52 overflow-y-auto">
+                              {osFiltradas.length === 0 ? (
+                                <div className="px-3 py-2 text-xs text-muted-foreground">Nenhuma OS em andamento encontrada</div>
+                              ) : osFiltradas.map((o) => (
+                                <button key={o.id} type="button"
+                                  onMouseDown={(e) => { e.preventDefault(); setOsCompra(o); setBuscaOs(''); setListaOsAberta(false); }}
+                                  className="w-full px-3 py-2 text-left text-xs hover:bg-muted transition-colors">
+                                  <span className="font-medium block">{o.equipment || 'OS sem veículo'}</span>
+                                  <span className="text-muted-foreground">{o.client_name || 'sem cliente'}{o.status === 'concluida_entregue' ? ' · entregue' : ''}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {formData.type === 'saida' && !osCompra && (
+                    <div className="space-y-1">
                       <Label>Tipo de despesa <span className="font-normal text-muted-foreground">(opcional, para o Resultado do mês)</span></Label>
                       <SelectCategoria valor={formData.categoriaContabil} onChange={(v) => setFormData((prev) => ({ ...prev, categoriaContabil: v }))} />
                     </div>
                   )}
 
                   <div className="flex gap-2">
-                    <Button type="submit" disabled={isCreating || isCreatingMovement}>
-                      {(isCreating || isCreatingMovement) ? 'Salvando...' : 'Salvar'}
+                    <Button type="submit" disabled={isCreating || isCreatingMovement || lancarCompra.isPending}>
+                      {(isCreating || isCreatingMovement || lancarCompra.isPending) ? 'Salvando...' : 'Salvar'}
                     </Button>
                     <Button
                       type="button"
