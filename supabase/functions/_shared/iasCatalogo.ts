@@ -53,11 +53,11 @@ export const IAS: IaCatalogo[] = [
     funcoes: ['contabil-classificar'],
   },
   {
-    id: 'fiscal', nome: 'Dados fiscais do item à mão', categoria: 'Financeiro',
-    oQueFaz: 'Na nota fiscal, sugere o NCM e a unidade do item digitado à mão (sem produto no estoque). CEST vem da tabela oficial e CSOSN/CFOP do padrão da loja. Você confere antes de emitir.',
-    desligada: 'O item à mão continua precisando de conferência, mas a sugestão vem só dos produtos parecidos da loja (ou você escolhe o NCM na lista oficial).',
-    onde: 'Nota fiscal',
-    funcoes: ['fiscal-sugerir-itens'],
+    id: 'fiscal', nome: 'Conferente fiscal', categoria: 'Financeiro',
+    oQueFaz: 'Na nota fiscal: sugere o NCM do item digitado à mão, confere se o NCM de cada produto combina com o nome dele (ex.: tanque com código de pneu) e explica em português quando a SEFAZ recusa uma nota. Nada muda sem você confirmar.',
+    desligada: 'O item à mão continua precisando de conferência (sugestão só pelos produtos parecidos da loja), o NCM dos produtos não é conferido pela IA e a recusa da SEFAZ só é explicada quando o código é conhecido. O check-up fiscal continua.',
+    onde: 'Nota fiscal · Estoque › Revisar NCM',
+    funcoes: ['fiscal-sugerir-itens', 'fiscal-conferente'],
   },
   {
     id: 'produto', nome: 'Preencher produto com IA', categoria: 'Estoque e compras',

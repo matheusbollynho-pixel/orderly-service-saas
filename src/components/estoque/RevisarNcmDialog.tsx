@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, Check, Loader2, Search, X } from 'lucide-react';
+import { AlertTriangle, Check, Loader2, Search, Sparkles, X } from 'lucide-react';
+import { MSG_IA, conferirNcmComIa } from '@/lib/fiscal';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,12 +25,15 @@ export interface LinhaRevisaoNcm {
   nome: string;
   ncm_atual: string | null;
   ncm_atual_descricao: string | null;
-  motivo: 'sem_ncm' | 'nao_existe' | 'nao_combina';
+  motivo: 'sem_ncm' | 'nao_existe' | 'nao_combina' | 'ia_nao_combina';
   sugestao: string | null;
   sugestao_descricao: string | null;
+  /** Votos dos parecidos da loja (null = a sugestão veio do conferente) */
   votos: number | null;
   exemplo: string | null;
   forte: boolean;
+  /** Conferente (IA): o que o produto é e por que o código não combina */
+  ia_motivo?: string | null;
 }
 
 export const CHAVE_NCM_REVISAO = 'ncm-revisao';
@@ -55,7 +59,66 @@ const MOTIVO: Record<LinhaRevisaoNcm['motivo'], string> = {
   sem_ncm: 'sem NCM',
   nao_existe: 'código não existe na tabela oficial',
   nao_combina: 'código de animal/planta/alimento',
+  ia_nao_combina: 'o conferente achou que o código é de outra coisa',
 };
+
+/** De onde veio a sugestão: produtos parecidos da loja ou o conferente (IA) */
+const origemSugestao = (l: LinhaRevisaoNcm) =>
+  l.votos ? `usado em ${l.votos} parecido${l.votos > 1 ? 's' : ''} da loja${l.exemplo ? `, ex.: ${l.exemplo}` : ''}` : 'sugerido pelo conferente (IA)';
+
+/**
+ * Conferir NCM com IA em lotes (40 por vez) até acabar ou o usuário parar. O resultado entra nesta revisão
+ * como "o conferente achou que o código é de outra coisa"; o produto só muda quando o dono clica.
+ */
+export function useConferirNcmLote() {
+  const qc = useQueryClient();
+  const [rodando, setRodando] = useState(false);
+  const [progresso, setProgresso] = useState<{ feitos: number; faltam: number; nao: number } | null>(null);
+  const parar = useRef(false);
+  const [parando, setParando] = useState(false);
+  const rodar = async () => {
+    setRodando(true); setParando(false); parar.current = false;
+    let feitos = 0, nao = 0, ok = true;
+    try {
+      for (let volta = 0; volta < 200; volta++) {
+        const r = await conferirNcmComIa();
+        if (r.ia !== 'ok' && r.ia !== 'nao_precisou') { toast.error(MSG_IA[r.ia] ?? 'A IA não está disponível.'); ok = false; break; }
+        feitos += r.conferidos; nao += r.nao_combina;
+        setProgresso({ feitos, faltam: r.faltam, nao });
+        if (!r.faltam || !r.conferidos || parar.current) break;
+      }
+      if (ok) toast.success(nao ? `${nao} produto${nao > 1 ? 's' : ''} com NCM que parece ser de outra coisa. Veja na Revisão de NCM.` : `${feitos} produto${feitos === 1 ? '' : 's'} conferido${feitos === 1 ? '' : 's'}: nenhum NCM estranho.`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setRodando(false); setParando(false);
+      qc.invalidateQueries({ queryKey: [CHAVE_NCM_REVISAO] });
+    }
+  };
+  const pedirParar = () => { parar.current = true; setParando(true); };
+  return { rodar, rodando, progresso, parando, pedirParar };
+}
+
+export function BotaoConferirNcmIa({ compacto }: { compacto?: boolean }) {
+  const { rodar, rodando, progresso, parando, pedirParar } = useConferirNcmLote();
+  return (
+    <div className="space-y-1">
+      <div className="flex gap-1.5">
+        <Button type="button" size="sm" variant="outline" className={compacto ? 'h-7 text-xs' : ''} disabled={rodando} onClick={rodar}
+          title="A IA lê o nome de cada produto e avisa quando o NCM parece ser de outra coisa. Cada produto é conferido uma vez.">
+          {rodando ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 mr-1" />}
+          {rodando ? 'Conferindo…' : 'Conferir NCM com IA'}
+        </Button>
+        {rodando && <Button type="button" size="sm" variant="ghost" className={compacto ? 'h-7 text-xs' : ''} disabled={parando} onClick={pedirParar}>{parando ? 'Parando…' : 'Parar'}</Button>}
+      </div>
+      {progresso && (
+        <p className="text-[11px] text-muted-foreground">
+          {progresso.feitos} conferido{progresso.feitos === 1 ? '' : 's'} · {progresso.nao} não combina{progresso.nao === 1 ? '' : 'm'}{progresso.faltam ? ` · faltam ${progresso.faltam}` : ''}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function useGravarNcm() {
   const qc = useQueryClient();
@@ -113,7 +176,10 @@ export function RevisarNcmDialog({ open, onClose }: { open: boolean; onClose: ()
           não é de peça/acessório (ex.: 0102.39.19 é "bovinos vivos"). A sugestão é o código que os
           <b> produtos parecidos da sua loja</b> já usam. Se a loja errou num grupo inteiro, a sugestão
           repete o erro: leia a descrição oficial antes de usar. Na dúvida, confirme com quem cuida do fiscal.
+          O <b>conferente (IA)</b> também lê o nome de cada produto e avisa quando o código parece ser de outra
+          coisa (ex.: tanque com o código de pneu).
         </p>
+        <BotaoConferirNcmIa />
 
         {isLoading ? (
           <div className="py-10 flex justify-center"><Loader2 className="h-5 w-5 animate-spin" /></div>
@@ -162,8 +228,9 @@ export function RevisarNcmDialog({ open, onClose }: { open: boolean; onClose: ()
                                 <p className="truncate">{l.nome}</p>
                                 <p className="text-[11px] text-muted-foreground">
                                   Hoje: {l.ncm_atual ? formatarNcm(l.ncm_atual) : 'vazio'} ({MOTIVO[l.motivo]})
-                                  {' · '}{l.votos} parecido{(l.votos ?? 0) > 1 ? 's' : ''} usa{(l.votos ?? 0) > 1 ? 'm' : ''} este código, ex.: {l.exemplo}
+                                  {' · '}{origemSugestao(l)}
                                 </p>
+                                {l.ia_motivo && <p className="text-[11px] text-amber-600">Conferente: {l.ia_motivo}</p>}
                               </div>
                               <AcoesLinha l={l} onBuscar={() => setBuscandoPara(l)} onCerto={() => estaCerto(l)} ocupado={gravar.isPending} />
                             </li>
@@ -185,6 +252,7 @@ export function RevisarNcmDialog({ open, onClose }: { open: boolean; onClose: ()
                       <p className="text-[11px] text-muted-foreground">
                         Hoje: {l.ncm_atual ? formatarNcm(l.ncm_atual) : 'vazio'} ({MOTIVO[l.motivo]})
                       </p>
+                      {l.ia_motivo && <p className="text-[11px] text-amber-600">Conferente: {l.ia_motivo}</p>}
                     </div>
                     <AcoesLinha l={l} onBuscar={() => setBuscandoPara(l)} onCerto={() => estaCerto(l)} ocupado={gravar.isPending} />
                   </li>
@@ -216,7 +284,7 @@ function AcoesLinha({ l, onBuscar, onCerto, ocupado }: { l: LinhaRevisaoNcm; onB
       <Button size="sm" variant="outline" className="h-7 text-xs px-2" onClick={onBuscar} disabled={ocupado}>
         <Search className="h-3 w-3 mr-1" /> Escolher
       </Button>
-      {l.motivo === 'nao_combina' && (
+      {(l.motivo === 'nao_combina' || l.motivo === 'ia_nao_combina') && (
         <Button
           size="sm" variant="ghost" className="h-7 text-xs px-2" disabled={ocupado} onClick={onCerto}
           title={`O código atual é: ${l.ncm_atual_descricao ?? ''}. Clique se ele estiver certo para este produto.`}
@@ -299,7 +367,9 @@ export function BuscarNcmDialog({ produto, onClose, onEscolher }: {
 
 /**
  * Aviso antes de emitir a nota da venda/OS: produtos desta venda que estão na revisão de NCM
- * (sem NCM = sai com o NCM padrão da loja; ou código de animal/alimento). Não trava a emissão:
+ * (sem NCM = sai com o NCM padrão da loja; código de animal/alimento; ou o conferente (IA) achou que o código
+ * é de outra coisa). A IA só roda no botão "Conferir com IA" (para não gastar à toa); produto já conferido não
+ * vai de novo para a IA. Não trava a emissão:
  * o funcionário pode corrigir ali mesmo ("Usar" a sugestão / "Escolher") ou emitir como está.
  */
 // Primeiro nível da descrição oficial ("Animais vivos da espécie bovina"), cortado se for enorme
@@ -319,13 +389,38 @@ export function AvisoNcmDaVenda({ balcaoOrderId, orderId, ncmPadrao }: { balcaoO
         .filter((i) => i.product_id && !i.is_service).map((i) => i.product_id as string);
     },
   });
+  // Conferente (IA), só no clique: confere os produtos desta venda ainda não conferidos (cada produto uma vez só)
+  const qc = useQueryClient();
+  const [conferindo, setConferindo] = useState(false);
+  const [resultadoIa, setResultadoIa] = useState<string | null>(null);
+  const conferirComIa = async () => {
+    setConferindo(true);
+    try {
+      const r = await conferirNcmComIa([...new Set(idsDaVenda)]);
+      if (r.ia !== 'ok' && r.ia !== 'nao_precisou') { toast.error(MSG_IA[r.ia] ?? 'A IA não está disponível.'); return; }
+      if (r.nao_combina > 0) qc.invalidateQueries({ queryKey: [CHAVE_NCM_REVISAO] });
+      setResultadoIa(r.ia === 'nao_precisou' ? 'Os produtos desta venda já foram conferidos.'
+        : r.nao_combina ? `${r.nao_combina} produto${r.nao_combina > 1 ? 's' : ''} com NCM que parece ser de outra coisa (veja acima).`
+        : `${r.conferidos} produto${r.conferidos > 1 ? 's' : ''} conferido${r.conferidos > 1 ? 's' : ''}: NCM combina.`);
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setConferindo(false); }
+  };
+  const botaoIa = idsDaVenda.length > 0 && (
+    <div className="flex items-center gap-2">
+      <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[11px] gap-1" disabled={conferindo} onClick={conferirComIa}
+        title="A IA lê o nome dos produtos desta venda e avisa se o NCM parece ser de outra coisa. Produto já conferido não gasta IA.">
+        {conferindo ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} Conferir NCM com IA
+      </Button>
+      {resultadoIa && <span className="text-[11px] text-muted-foreground">{resultadoIa}</span>}
+    </div>
+  );
   const gravar = useGravarNcm();
   const [buscandoPara, setBuscandoPara] = useState<LinhaRevisaoNcm | null>(null);
   const problemas = useMemo(() => {
     const ids = new Set(idsDaVenda);
     return revisao.filter((l) => ids.has(l.product_id));
   }, [revisao, idsDaVenda]);
-  if (!problemas.length) return null;
+  if (!problemas.length) return botaoIa || null;
 
   const padrao = (ncmPadrao ?? '').replace(/\D/g, '');
   const comoSai = (l: LinhaRevisaoNcm) =>
@@ -347,6 +442,7 @@ export function AvisoNcmDaVenda({ balcaoOrderId, orderId, ncmPadrao }: { balcaoO
           <li key={l.product_id} className="text-xs">
             <p className="font-medium truncate">{l.nome}</p>
             <p className="text-[11px] text-muted-foreground">Hoje: {comoSai(l)}</p>
+            {l.ia_motivo && <p className="text-[11px] text-amber-600">Conferente: {l.ia_motivo}</p>}
             <div className="flex flex-wrap gap-1 mt-1">
               {l.sugestao && (
                 <Button
@@ -359,16 +455,24 @@ export function AvisoNcmDaVenda({ balcaoOrderId, orderId, ncmPadrao }: { balcaoO
               <Button type="button" size="sm" variant="outline" className="h-7 text-[11px] px-2" disabled={gravar.isPending} onClick={() => setBuscandoPara(l)}>
                 <Search className="h-3 w-3 mr-1" /> Escolher
               </Button>
+              {(l.motivo === 'nao_combina' || l.motivo === 'ia_nao_combina') && (
+                <Button type="button" size="sm" variant="ghost" className="h-7 text-[11px] px-2" disabled={gravar.isPending}
+                  title={`O código atual é: ${l.ncm_atual_descricao ?? ''}. Clique se ele estiver certo para este produto.`}
+                  onClick={() => gravar.mutate({ ids: [l.product_id], conferido: true }, { onSuccess: () => toast.success('Marcado como conferido') })}>
+                  Está certo
+                </Button>
+              )}
             </div>
             {l.sugestao && (
               <p className="text-[10px] text-muted-foreground mt-0.5">
-                {formatarNcm(l.sugestao)}: {(l.sugestao_descricao ?? '').split(' › ').slice(-2).join(' › ')} (usado em {l.votos} parecido{(l.votos ?? 0) > 1 ? 's' : ''} da loja)
+                {formatarNcm(l.sugestao)}: {(l.sugestao_descricao ?? '').split(' › ').slice(-2).join(' › ')} ({origemSugestao(l)})
               </p>
             )}
           </li>
         ))}
       </ul>
       <p className="text-[10px] text-muted-foreground">Se estiver certo como está, pode emitir normalmente.</p>
+      {botaoIa}
       <BuscarNcmDialog produto={buscandoPara} onClose={() => setBuscandoPara(null)} onEscolher={(c) => buscandoPara && usar(buscandoPara, c)} />
     </div>
   );

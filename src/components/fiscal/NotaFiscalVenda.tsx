@@ -13,6 +13,7 @@ import { docDaNota } from '@/lib/documento';
 import { SIGLA_MODELO, STATUS_NOTA, ErroConferirFiscal, chamarFiscal, emAndamento, urlPdf, type NotaFiscal, abrirPdf, enviarNotaWhatsApp } from '@/lib/fiscal';
 import { NovaNfe } from './NovaNfe';
 import { AvisoNcmDaVenda } from '@/components/estoque/RevisarNcmDialog';
+import { EntenderErroNota } from './ConferenteFiscal';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -143,6 +144,9 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
                 <p className={`mt-1 rounded-md px-2 py-1 text-[11px] ${nota.status === 'cancelada' ? 'bg-muted text-muted-foreground' : nota.status === 'autorizada' ? 'bg-amber-500/10 text-amber-600' : 'bg-red-500/10 text-red-500'}`}>
                   {nota.status === 'cancelada' ? `Cancelada: ${nota.cancel_motivo ?? ''}` : nota.motivo}
                 </p>
+              )}
+              {['rejeitada', 'denegada', 'erro'].includes(nota.status) && nota.motivo && (
+                <div className="mt-1"><EntenderErroNota key={`${nota.id}-${nota.motivo}`} notaId={nota.id} /></div>
               )}
             </div>
           )}

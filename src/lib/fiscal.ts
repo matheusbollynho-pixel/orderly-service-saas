@@ -135,6 +135,43 @@ export async function chamarFiscal<T = Record<string, unknown>>(corpo: Record<st
   return data as T;
 }
 
+// ---------------------------------------------------------------- conferente fiscal
+export type NivelAviso = 'erro' | 'atencao' | 'info' | 'ok';
+export interface AvisoFiscal {
+  nivel: NivelAviso;
+  titulo: string;
+  detalhe?: string;
+  acao?: 'revisar_ncm' | 'conferir_ncm_ia' | 'certificado' | 'configuracao' | 'notas';
+}
+export type SituacaoIa = 'ok' | 'nao_precisou' | 'desligada' | 'sem_limite' | 'sem_plano' | 'falhou';
+export interface ResultadoNcmIa { conferidos: number; nao_combina: number; faltam: number; ia: SituacaoIa }
+export interface ExplicacaoRejeicao {
+  o_que_aconteceu: string; o_que_fazer: string; certeza?: 'alta' | 'baixa';
+  fonte: 'tabela' | 'ia' | 'sistema' | 'sem_ia'; codigo: string | null; mensagem: string;
+}
+
+async function chamarConferente<T>(corpo: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('fiscal-conferente', { body: corpo });
+  if (error) {
+    let msg = error.message;
+    try { const j = await (error as { context?: Response }).context?.json(); if (j?.error) msg = j.error; } catch { /* mantém */ }
+    throw new Error(msg);
+  }
+  if (data?.error) throw new Error(data.error);
+  return data as T;
+}
+/** IA confere se o NCM combina com o nome do produto. Sem ids = próximo lote da loja. */
+export const conferirNcmComIa = (produtoIds?: string[]) =>
+  chamarConferente<ResultadoNcmIa>({ modo: 'ncm_produtos', ...(produtoIds ? { produto_ids: produtoIds } : {}) });
+export const explicarRejeicao = (notaId: string) =>
+  chamarConferente<ExplicacaoRejeicao>({ modo: 'explicar_rejeicao', nota_id: notaId });
+export const MSG_IA: Partial<Record<SituacaoIa, string>> = {
+  desligada: 'O conferente está desligado em Configurações › IAs.',
+  sem_limite: 'O limite de IA do mês acabou.',
+  sem_plano: 'O plano da loja não inclui IA.',
+  falhou: 'A IA não respondeu agora. Tente de novo.',
+};
+
 /** Junta números em faixas seguidas: [1,2,3,5,7,8] → [[1,3],[5,5],[7,8]] (uma inutilização por faixa). */
 export function faixasSeguidas(nums: number[]): [number, number][] {
   const ord = [...new Set(nums.filter((n) => Number.isFinite(n) && n > 0))].sort((a, b) => a - b);

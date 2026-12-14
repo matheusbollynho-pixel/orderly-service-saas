@@ -144,6 +144,13 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
       throw new Error(`CSOSN ${String(stNaVenda[0].it.csosn || pad.csosn)} (ICMS ST cobrado na venda) precisa dos valores de ST, que o sistema não calcula: ${stNaVenda.map((x) => x.it.descricao).join(', ')}. Confira o CSOSN do produto com o contador (ST já pago na compra = 500).`)
     }
   }
+  // Item que vai com ICMS ST (Simples: CSOSN 500; normal: CST 60) sem CEST: a SEFAZ recusa (806) e o número
+  // se perde. Trava antes de enviar. O CEST vem da tabela oficial pelo NCM, no cadastro do produto.
+  const vaiComSt = (it: ItemVenda) => normal ? itemComSt(it.csosn, it.cfop) : String(it.csosn || pad.csosn).replace(/\D/g, '') === '500'
+  const stSemCest = itens.filter((x) => vaiComSt(x.it) && !String(x.it.cest ?? '').replace(/\D/g, ''))
+  if (stSemCest.length) {
+    throw new Error(`Item com ICMS ST sem CEST (a SEFAZ recusa, rejeição 806): ${stSemCest.map((x) => x.it.descricao).join(', ')}. Preencha o CEST no cadastro do produto.`)
+  }
   if (normal && !aj.icmsRate && itens.some((x) => !itemComSt(x.it.csosn, x.it.cfop)) && !(Number(pad.icmsAliquota) > 0)) {
     throw new Error('Configure a alíquota de ICMS da loja (configurações fiscais) para emitir no regime normal.')
   }

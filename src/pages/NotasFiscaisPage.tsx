@@ -22,6 +22,7 @@ import { AvisoCertificado } from '@/components/fiscal/AvisoCertificado';
 import { NovaNfe } from '@/components/fiscal/NovaNfe';
 import { VendasSemNota } from '@/components/fiscal/VendasSemNota';
 import { NotaDevolucao } from '@/components/fiscal/NotaDevolucao';
+import { EntenderErroNota } from '@/components/fiscal/ConferenteFiscal';
 import { semAcento } from '@/lib/navegacao';
 import {
   NOME_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, urlXml, type NotaFiscal, type StatusNota, abrirPdf } from '@/lib/fiscal';
@@ -243,6 +244,9 @@ export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (bal
                       <p className={`mt-1 rounded-md px-2 py-1 text-[11px] ${n.status === 'cancelada' ? 'bg-muted text-muted-foreground' : n.status === 'autorizada' ? 'bg-amber-500/10 text-amber-600' : 'bg-red-500/10 text-red-500'}`}>
                         {n.status === 'cancelada' ? `Motivo: ${n.cancel_motivo ?? ''}` : n.motivo}
                       </p>
+                    )}
+                    {['rejeitada', 'denegada', 'erro'].includes(n.status) && n.motivo && (
+                      <div className="mt-1"><EntenderErroNota key={`${n.id}-${n.motivo}`} notaId={n.id} /></div>
                     )}
                     {n.cce_ultima && <p className="mt-1 text-[11px] text-muted-foreground">Carta de correção{n.cce_protocolo ? ` (protocolo ${n.cce_protocolo})` : ''}: {n.cce_ultima}</p>}
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

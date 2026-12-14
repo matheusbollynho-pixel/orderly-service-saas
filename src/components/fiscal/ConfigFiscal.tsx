@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { fmtCpf } from '@/lib/precoCliente';
 import { CertificadoA1, type EmissorCert } from './CertificadoA1';
 import { AcessoContador } from './AcessoContador';
+import { CheckupFiscal } from './ConferenteFiscal';
 import { FORMAS_NOTA_AUTO, formasDaNotaAuto } from '@/lib/fiscal';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -129,6 +130,8 @@ export function ConfigFiscal() {
         ))}
         {emissores.filter((e) => e.ambiente === f.fiscal_ambiente).length === 0 && <p className="text-xs text-red-400">Nenhum CNPJ cadastrado para emitir. Fale com o suporte.</p>}
       </div>
+
+      <CheckupFiscal />
 
       <div className="border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">
         <p className="text-sm font-semibold text-neutral-200">Nota automática</p>
