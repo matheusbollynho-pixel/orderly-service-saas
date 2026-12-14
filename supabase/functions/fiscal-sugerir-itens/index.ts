@@ -63,9 +63,6 @@ interface Memoria { descricao: string; ncm: string; unidade: string; cest: strin
 interface Parecido { descricao: string; ncm: string; votos: number; parcela: number; exemplo: string; unidade: string }
 interface OutraLoja { descricao: string; ncm: string; lojas: number; unidade: string }
 
-// Base compartilhada entre lojas só vale depois do aviso de 15 dias da mudança nos Termos de Uso (cláusula 9).
-const COMPARTILHAR_DESDE = Date.parse('2026-12-29T00:00:00-03:00')
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
   if (req.method !== 'POST') return erro('Método não permitido', 405)
@@ -111,7 +108,7 @@ Deno.serve(async (req) => {
     // O que outras lojas conferiram (só para o que não tem parecido forte na própria loja)
     const outras = new Map<string, OutraLoja>()
     const semForte = faltam.filter((d) => !forte(parecidos.get(d)))
-    if (semForte.length && Date.now() >= COMPARTILHAR_DESDE) {
+    if (semForte.length) {
       const { data: ol } = await admin.rpc('fiscal_outras_lojas', { p_store_id: loja, p_descricoes: semForte })
       for (const o of (ol ?? []) as OutraLoja[]) outras.set(o.descricao, o)
     }
