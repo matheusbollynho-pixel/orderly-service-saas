@@ -48,7 +48,9 @@ interface Linha {
   descricao: string;
   ncm: string | null;
   ncm_descricao: string | null;
-  fonte: 'memoria' | 'parecido' | 'ia' | 'manual' | null;
+  /** Outros NCM possíveis para o item (todos existem na tabela oficial) */
+  ncm_opcoes?: { ncm: string; descricao: string }[];
+  fonte:'memoria' | 'parecido' | 'ia' | 'manual' | null;
   motivo: string | null;
   unidade: string;
   cest: string | null;
@@ -114,6 +116,12 @@ export function ConferenciaFiscalHost() {
   // NCM escolhido à mão: busca a descrição oficial e os CEST possíveis desse NCM
   const escolherNcm = async (i: number, codigo: string) => {
     setBuscandoPara(null);
+    // O NCM que estava vira opção (dá para voltar com um toque)
+    const atual = linhas[i];
+    const outras = [
+      ...(atual?.ncm && atual.ncm !== codigo ? [{ ncm: atual.ncm, descricao: atual.ncm_descricao ?? '' }] : []),
+      ...(atual?.ncm_opcoes ?? []).filter((o) => o.ncm !== codigo),
+    ];
     const [{ data: of }, { data: cests }] = await Promise.all([
       db.from('ncm_oficial').select('descricao_completa').eq('codigo', codigo).maybeSingle(),
       db.rpc('cest_do_ncm', { p_ncm: codigo }),
@@ -122,7 +130,7 @@ export function ConferenciaFiscalHost() {
     const maisLongo = opcoes.length ? Math.max(...opcoes.map((o) => o.ncm.length)) : 0;
     const melhores = [...new Set(opcoes.filter((o) => o.ncm.length === maisLongo).map((o) => o.cest))];
     mudar(i, {
-      ncm: codigo, ncm_descricao: of?.descricao_completa ?? null, fonte: 'manual', motivo: null,
+      ncm: codigo, ncm_descricao: of?.descricao_completa ?? null, ncm_opcoes: outras, fonte: 'manual', motivo: null,
       cest: melhores.length === 1 ? melhores[0] : null,
       cest_opcoes: opcoes.slice(0, 20).map((o) => ({ cest: o.cest, descricao: o.descricao })),
     });
@@ -192,6 +200,20 @@ export function ConferenciaFiscalHost() {
                       </div>
                     ) : (
                       <p className="text-sm text-amber-600 flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" /> Sem sugestão: escolha o NCM.</p>
+                    )}
+                    {!!l.ncm_opcoes?.length && (
+                      <div className="space-y-1">
+                        <p className="text-[11px] text-muted-foreground">{l.ncm ? 'Também pode ser:' : 'Pode ser:'}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {l.ncm_opcoes.map((o) => (
+                            <button key={o.ncm} type="button" onClick={() => escolherNcm(i, o.ncm)}
+                              className="max-w-full rounded-md border border-border px-2 py-1 text-left text-xs hover:bg-muted">
+                              <span className="font-mono font-semibold">{formatarNcm(o.ncm)}</span>
+                              <span className="text-muted-foreground"> · {resumo(o.descricao)}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
                     <Button type="button" size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => setBuscandoPara(i)}>
                       <Search className="h-3 w-3" /> {l.ncm ? 'Trocar NCM' : 'Escolher NCM'}

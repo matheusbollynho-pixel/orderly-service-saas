@@ -38,6 +38,7 @@ const Resposta = z.object({
     ncm: z.string(),
     unidade: z.enum(UNIDADES),
     motivo: z.string(),
+    opcoes: z.array(z.string()),
   })),
 })
 
@@ -47,7 +48,9 @@ Regras:
 - Use só a descrição do item, o ramo da loja e a lista de NCM que a própria loja já usa. Não invente o que não está escrito.
 - Prefira um NCM da lista da loja quando ele descreve o item. Se nenhum servir, use o código oficial que você tem certeza que é o desse item.
 - Se não tiver certeza do código exato, responda "nao_sei". Errar NCM é problema fiscal; "nao_sei" é aceitável.
-- Descrição vaga ou que pode ser coisas diferentes ("PEÇA", "KIT", "DIVERSOS", "MATERIAL", "PRODUTO", só uma marca ou só um modelo de moto/carro): "nao_sei".
+- opcoes: quando o item é claro mas pode cair em mais de um código (depende de material, tipo, se tem aditivo...), ponha em ncm o código mais comum para esse item e em opcoes os outros códigos possíveis (1 a 3); quem vende confere e escolhe. Com certeza de um código, ou descrição vaga: opcoes vazia [].
+- Descrição vaga ou que pode ser coisas diferentes ("PEÇA", "KIT" sozinho, "DIVERSOS", "MATERIAL", "PRODUTO", só uma marca ou só um modelo de moto/carro): "nao_sei". Se a descrição diz de que é o kit ("kit transmissão", "kit relação"), ela não é vaga.
+- Termos de oficina: "relação", "kit relação" e "kit transmissão" de moto são a mesma coisa = conjunto corrente + coroa + pinhão vendido junto, parte de motocicleta (8714.10.00). Óleo de motor (20W50, 10W30, 2T, 4T, de marca como Mobil, Shell, Motul, Lubrax) = óleo lubrificante acabado, com aditivos (2710.19.32); ponha 2710.19.31 (sem aditivos) em opcoes.
 - Serviço (mão de obra, instalação, revisão, frete): "nao_sei" (serviço não vai na nota de mercadoria).
 - Parte de moto que não tem posição própria na tabela costuma ser 8714.10.00 (partes e acessórios de motocicletas); parte de carro, 8708. Peça com posição própria (pneu, câmara, bateria, vela, lâmpada, óleo, rolamento, corrente, parafuso...) vai na posição dela.
 - "sugestao_da_loja" é o NCM que produtos parecidos do estoque da loja usam; confira se combina com a descrição antes de usar.
@@ -102,7 +105,7 @@ Deno.serve(async (req) => {
     const paraIa = faltam.filter((d) => !forte(parecidos.get(d)))
 
     // IA: só o que não tem memória nem parecido forte
-    const daIa = new Map<string, { ncm: string; unidade: string; motivo: string }>()
+    const daIa = new Map<string, { ncm: string; unidade: string; motivo: string; opcoes: string[] }>()
     let ia: 'ok' | 'nao_precisou' | 'desligada' | 'sem_limite' | 'sem_plano' | 'falhou' = 'nao_precisou'
     if (paraIa.length) {
       const orcamento = await checkAiBudget(admin, loja, 'fiscal')
@@ -145,7 +148,10 @@ Deno.serve(async (req) => {
             ia = 'ok'
             for (const x of r.parsed_output.itens) {
               const d = paraIa[x.i]
-              if (d) daIa.set(d, { ncm: x.ncm.replace(/\D/g, ''), unidade: x.unidade, motivo: x.motivo.slice(0, 120) })
+              if (d) daIa.set(d, {
+                ncm: x.ncm.replace(/\D/g, ''), unidade: x.unidade, motivo: x.motivo.slice(0, 120),
+                opcoes: [...new Set(x.opcoes.map((o) => o.replace(/\D/g, '')).filter((o) => o.length === 8))].slice(0, 4),
+              })
             }
           }
         } catch (e) {
@@ -162,6 +168,7 @@ Deno.serve(async (req) => {
       const p = parecidos.get(d)?.ncm
       if (a && a.length === 8) candidatos.add(a)
       if (p) candidatos.add(p)
+      for (const o of daIa.get(d)?.opcoes ?? []) candidatos.add(o)
     }
     for (const m of memoria.values()) candidatos.add(m.ncm)
     const { data: oficiais } = candidatos.size
@@ -195,6 +202,9 @@ Deno.serve(async (req) => {
       const e = escolha.get(d)!
       const m = memoria.get(d)
       const opcoes = e.ncm ? cestPorNcm.get(e.ncm) ?? [] : []
+      // Outros códigos possíveis (IA em dúvida, parecido fraco), só os que existem na tabela oficial
+      const possiveis = m ? [] : [...new Set([...(daIa.get(d)?.opcoes ?? []), daIa.get(d)?.ncm ?? '', parecidos.get(d)?.ncm ?? ''])]
+        .filter((n) => n && n !== e.ncm && descNcm.has(n)).slice(0, 4)
       const maisLongo = opcoes.length ? Math.max(...opcoes.map((o) => o.ncm.length)) : 0
       const melhores = [...new Set(opcoes.filter((o) => o.ncm.length === maisLongo).map((o) => o.cest))]
       return {
@@ -202,6 +212,7 @@ Deno.serve(async (req) => {
         conferido: !!m,
         ncm: e.ncm,
         ncm_descricao: e.ncm ? descNcm.get(e.ncm) ?? null : null,
+        ncm_opcoes: possiveis.map((n) => ({ ncm: n, descricao: descNcm.get(n)!.slice(-160) })),
         fonte: e.fonte,
         motivo: e.motivo,
         unidade: e.unidade,
