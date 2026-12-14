@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { buscarCnpj, enderecoEmLinha } from '@/lib/cnpj';
-import { chamarFiscal } from '@/lib/fiscal';
+import { ErroConferirFiscal, chamarFiscal } from '@/lib/fiscal';
 import { fmtCpf } from '@/lib/precoCliente';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -124,7 +124,7 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
       if (balcaoOrderId || orderId) qc.invalidateQueries({ queryKey: ['nota-venda', balcaoOrderId ?? orderId] });
       onFechar();
     } catch (e) {
-      toast.error((e as Error).message);
+      if (!(e instanceof ErroConferirFiscal)) toast.error((e as Error).message); // conferência: a janela já abriu
     } finally {
       setEnviando(false);
     }

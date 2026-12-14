@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { FileText, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { STATUS_NOTA, chamarFiscal, type StatusNota } from '@/lib/fiscal';
+import { STATUS_NOTA, ErroConferirFiscal, chamarFiscal, type StatusNota } from '@/lib/fiscal';
 
 const brl = (v: number | null | undefined) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -67,7 +67,7 @@ export function NotaFiscalFiadoDialog({ fiadoId, cliente, onClose }: { fiadoId: 
       else if (r.status === 'rejeitada') toast.error(`Nota fiscal recusada: ${r.motivo ?? 'veja em Notas fiscais'}`);
       else toast.success('Nota fiscal enviada. Aguardando a SEFAZ...');
     } catch (e) {
-      toast.error((e as Error).message);
+      if (!(e instanceof ErroConferirFiscal)) toast.error((e as Error).message); // conferência: a janela já abriu
     } finally {
       setEmitindo(false);
       qc.invalidateQueries({ queryKey: ['resumo-nota-fiado', fiadoId] });

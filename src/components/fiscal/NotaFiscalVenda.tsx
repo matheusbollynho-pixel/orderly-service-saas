@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fmtCpf } from '@/lib/precoCliente';
 import { docDaNota } from '@/lib/documento';
-import { SIGLA_MODELO, STATUS_NOTA, chamarFiscal, emAndamento, urlPdf, type NotaFiscal, abrirPdf, enviarNotaWhatsApp } from '@/lib/fiscal';
+import { SIGLA_MODELO, STATUS_NOTA, ErroConferirFiscal, chamarFiscal, emAndamento, urlPdf, type NotaFiscal, abrirPdf, enviarNotaWhatsApp } from '@/lib/fiscal';
 import { NovaNfe } from './NovaNfe';
 import { AvisoNcmDaVenda } from '@/components/estoque/RevisarNcmDialog';
 
@@ -95,7 +95,7 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
       else if (r.status === 'rejeitada') toast.error(`Nota rejeitada: ${r.motivo ?? 'veja o motivo abaixo'}`);
       else toast.success('Nota enviada. Aguardando a SEFAZ...');
     } catch (e) {
-      toast.error((e as Error).message);
+      if (!(e instanceof ErroConferirFiscal)) toast.error((e as Error).message); // conferência: a janela já abriu
     } finally {
       setEnviando(false);
       recarregar();

@@ -7,7 +7,7 @@ import { AvisoFiadoCliente } from '@/components/fiado/AvisoFiadoCliente';
 import { useTipoDoCliente, useTiposCliente } from '@/hooks/useTiposCliente';
 import { useSituacaoCaixa, textoTravaCaixa } from '@/hooks/useCaixaFechado';
 import { NotaFiscalVenda, useNotaDaVenda } from '@/components/fiscal/NotaFiscalVenda';
-import { chamarFiscal, deveEmitirAuto, formasDaNotaAuto, type FiscalAuto } from '@/lib/fiscal';
+import { ErroConferirFiscal, chamarFiscal, deveEmitirAuto, formasDaNotaAuto, type FiscalAuto } from '@/lib/fiscal';
 import { motivoCancelamento } from '@/lib/motivoCancelamento';
 import { digitadoParaCliente, economiaUnit, precoParaCliente, regraDoTipo, tipoEmDia, type TipoCliente } from '@/lib/precoCliente';
 import { useState, useRef, useEffect } from 'react';
@@ -653,7 +653,7 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
           else if (r.status === 'rejeitada') toast.error(`Nota fiscal recusada: ${r.motivo ?? 'veja na venda'}`);
           else toast.success('Nota fiscal enviada. Aguardando a SEFAZ...');
         })
-        .catch((e) => toast.error(`Nota fiscal não saiu: ${(e as Error).message}. Use o botão "Emitir nota fiscal" na venda.`))
+        .catch((e) => !(e instanceof ErroConferirFiscal) && toast.error(`Nota fiscal não saiu: ${(e as Error).message}. Use o botão "Emitir nota fiscal" na venda.`))
         .finally(() => queryClient.invalidateQueries({ queryKey: ['nota-venda', order.id] }));
     }
   };

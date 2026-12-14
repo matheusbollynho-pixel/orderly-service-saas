@@ -225,7 +225,7 @@ export function ConfigFiscal() {
             </select>
           </div>
         </div>
-        <p className="text-[11px] text-neutral-500">NCM padrão: usado em item digitado à mão ou produto sem NCM. Vazio = a nota não sai e avisa qual item está sem NCM.</p>
+        <p className="text-[11px] text-neutral-500">NCM padrão: usado em produto do estoque sem NCM. Vazio = a nota não sai e avisa qual item está sem NCM. Item digitado à mão não usa o padrão: na hora da nota abre "Conferir dados fiscais" com a sugestão.</p>
 
         {erro && <p className="text-xs text-red-400">{erro}</p>}
         <Button className="w-full" disabled={saving || !!erro} onClick={salvar}>{saving ? 'Salvando...' : 'Salvar impostos'}</Button>

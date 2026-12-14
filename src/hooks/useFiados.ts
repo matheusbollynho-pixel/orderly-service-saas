@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { sendWhatsAppText } from '@/lib/whatsappService';
 import { useStore } from '@/contexts/StoreContext';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
-import { chamarFiscal, deveEmitirAuto, formasDaNotaAuto, type FiscalAuto } from '@/lib/fiscal';
+import { ErroConferirFiscal, chamarFiscal, deveEmitirAuto, formasDaNotaAuto, type FiscalAuto } from '@/lib/fiscal';
 
 export interface FiadoItem {
   desc: string;
@@ -220,7 +220,7 @@ export function useFiados() {
           else if (r.status === 'rejeitada') toast.error(`Nota fiscal do fiado recusada: ${r.motivo ?? 'veja em Notas fiscais'}`);
           else toast.success('Nota fiscal do fiado enviada. Aguardando a SEFAZ...');
         })
-        .catch((e) => toast.error(`Nota fiscal do fiado não saiu: ${(e as Error).message}. Use "Nota fiscal" no menu do fiado.`))
+        .catch((e) => !(e instanceof ErroConferirFiscal) && toast.error(`Nota fiscal do fiado não saiu: ${(e as Error).message}. Use "Nota fiscal" no menu do fiado.`))
         .finally(() => queryClient.invalidateQueries({ queryKey: ['resumo-nota-fiado', fiado_id] }));
     }
     await load();
