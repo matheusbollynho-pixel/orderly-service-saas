@@ -65,7 +65,7 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
-  const { updateOrder, addItem, updateItem, removeItem, finalizeOrder, cancelOrder, isFinalizing, isCancelling } = useBalcao({ recentes: true });
+  const { updateOrder, addItem, updateItem, removeItem, finalizeOrder, cancelOrder, isFinalizing, isCancelling, discardOrder, isDiscarding } = useBalcao({ recentes: true });
   const { products } = useInventory();
   const { members: teamMembers } = useTeamMembers();
   const { settings: storeSettings } = useStoreSettings();
@@ -656,6 +656,17 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
         .catch((e) => !(e instanceof ErroConferirFiscal) && toast.error(`Nota fiscal não saiu: ${(e as Error).message}. Use o botão "Emitir nota fiscal" na venda.`))
         .finally(() => queryClient.invalidateQueries({ queryKey: ['nota-venda', order.id] }));
     }
+  };
+
+  // ── Descartar (venda aberta sem itens: apaga em vez de cancelar) ──
+  const vazia = order.status === 'aberta' && items.length === 0;
+  const handleDescartar = async () => {
+    if (!(await confirmar({
+      titulo: `Descartar a venda #${String(order.numero ?? '').padStart(4, '0')}?`,
+      descricao: 'Ela não tem nenhum item e some da lista. Se for a venda mais recente da loja, a próxima reaproveita este número.',
+      verbo: 'Descartar venda', perigo: true,
+    }))) return;
+    try { await discardOrder(order.id); onBack(); } catch { /* aviso já sai no hook */ }
   };
 
   // ── Cancelar ──────────────────────────────────────────────────
@@ -1629,7 +1640,12 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
                   {isFinalizing ? 'Finalizando...' : `Finalizar · R$ ${total.toFixed(2)}`}
                 </Button>
               )}
-              {(order.status === 'aberta' || podeEstornar) && <Button type="button" variant="destructive" onClick={handleCancelar}
+              {vazia && <Button type="button" variant="destructive" onClick={handleDescartar}
+                disabled={isDiscarding} className="h-10 px-4">
+                <XCircle className="h-4 w-4 mr-1.5" />
+                {isDiscarding ? 'Descartando...' : 'Descartar venda'}
+              </Button>}
+              {!vazia && (order.status === 'aberta' || podeEstornar) && <Button type="button" variant="destructive" onClick={handleCancelar}
                 disabled={isCancelling}
                 className={order.status === 'aberta' ? 'h-10 px-4' : 'flex-1 h-10'}>
                 <XCircle className="h-4 w-4 mr-1.5" />

@@ -335,6 +335,19 @@ export function useBalcao(opcoes: { recentes?: boolean } = {}) {
     onError: (e: Error) => toast.error(`Erro ao cancelar: ${e.message}`),
   });
 
+  // ── Descartar venda aberta e vazia (apaga; se era a última, o número volta) ──
+  const discardOrderMutation = useMutation({
+    mutationFn: async (orderId: string) => {
+      const { error } = await (supabase as unknown as SupabaseClient).rpc('descartar_venda_balcao', { p_order_id: orderId });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['balcao-orders'] });
+      toast.success('Venda descartada.');
+    },
+    onError: (e: Error) => toast.error(`Erro ao descartar: ${e.message}`),
+  });
+
   return {
     orders: ordersQuery.data ?? [],
     isLoading: ordersQuery.isLoading,
@@ -353,5 +366,8 @@ export function useBalcao(opcoes: { recentes?: boolean } = {}) {
 
     cancelOrder: cancelOrderMutation.mutateAsync,
     isCancelling: cancelOrderMutation.isPending,
+
+    discardOrder: discardOrderMutation.mutateAsync,
+    isDiscarding: discardOrderMutation.isPending,
   };
 }
