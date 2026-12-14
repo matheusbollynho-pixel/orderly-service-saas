@@ -129,24 +129,38 @@ Deno.serve(async (req) => {
   const externalReference = `speedseek_${plan}_${store_id}`
 
   // Cria cobrança PIX no Asaas
-  const createRes = await fetch(`${ASAAS_API_URL}/payments`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'access_token': ASAAS_API_KEY,
-    },
-    body: JSON.stringify({
-      customer: asaasCustomerId,
-      billingType: 'PIX',
-      value: amount,
-      dueDate,
-      description,
-      externalReference,
-    }),
-  })
+  const criarCobranca = async () => {
+    const r = await fetch(`${ASAAS_API_URL}/payments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'access_token': ASAAS_API_KEY,
+      },
+      body: JSON.stringify({
+        customer: asaasCustomerId,
+        billingType: 'PIX',
+        value: amount,
+        dueDate,
+        description,
+        externalReference,
+      }),
+    })
+    const p = await r.json().catch(() => ({}))
+    console.log('Asaas create payment:', r.status, p?.id, p?.error, JSON.stringify(p?.errors ?? null))
+    return { createRes: r, payment: p }
+  }
+  let { createRes, payment } = await criarCobranca()
 
-  const payment = await createRes.json().catch(() => ({}))
-  console.log('Asaas create payment:', createRes.status, payment?.id, payment?.error, JSON.stringify(payment?.errors ?? null))
+  // Cliente removido no Asaas (ex.: limpeza manual no painel): restaura o mesmo cadastro e tenta de novo
+  const motivo = String(payment?.errors?.[0]?.description ?? '')
+  if (!createRes.ok && /removido/i.test(motivo)) {
+    const rest = await fetch(`${ASAAS_API_URL}/customers/${asaasCustomerId}/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'access_token': ASAAS_API_KEY },
+    })
+    console.log('Asaas restore customer:', rest.status)
+    if (rest.ok) ({ createRes, payment } = await criarCobranca())
+  }
 
   if (!createRes.ok || payment.error) {
     const errMsg = payment?.errors?.[0]?.description || payment?.error || `Erro ao criar cobrança no Asaas (${createRes.status})`
