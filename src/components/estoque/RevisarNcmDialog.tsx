@@ -87,7 +87,8 @@ export function useConferirNcmLote() {
         setProgresso({ feitos, faltam: r.faltam, nao });
         if (!r.faltam || !r.conferidos || parar.current) break;
       }
-      if (ok) toast.success(nao ? `${nao} produto${nao > 1 ? 's' : ''} com NCM que parece ser de outra coisa. Veja na Revisão de NCM.` : `${feitos} produto${feitos === 1 ? '' : 's'} conferido${feitos === 1 ? '' : 's'}: nenhum NCM estranho.`);
+      if (ok && !feitos && !nao) toast.info('Nada para a IA conferir agora: ela só lê produtos que já têm NCM válido. Produto sem NCM precisa do código primeiro.');
+      else if (ok) toast.success(nao ? `${nao} produto${nao > 1 ? 's' : ''} com NCM que parece ser de outra coisa. Veja na Revisão de NCM.` : `${feitos} produto${feitos === 1 ? '' : 's'} conferido${feitos === 1 ? '' : 's'}: nenhum NCM estranho.`);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -399,7 +400,7 @@ export function AvisoNcmDaVenda({ balcaoOrderId, orderId, ncmPadrao }: { balcaoO
       const r = await conferirNcmComIa([...new Set(idsDaVenda)]);
       if (r.ia !== 'ok' && r.ia !== 'nao_precisou') { toast.error(MSG_IA[r.ia] ?? 'A IA não está disponível.'); return; }
       if (r.nao_combina > 0) qc.invalidateQueries({ queryKey: [CHAVE_NCM_REVISAO] });
-      setResultadoIa(r.ia === 'nao_precisou' ? 'Os produtos desta venda já foram conferidos.'
+      setResultadoIa(r.ia === 'nao_precisou' ? 'Nada para conferir: os produtos desta venda já foram conferidos ou ainda estão sem NCM.'
         : r.nao_combina ? `${r.nao_combina} produto${r.nao_combina > 1 ? 's' : ''} com NCM que parece ser de outra coisa (veja acima).`
         : `${r.conferidos} produto${r.conferidos > 1 ? 's' : ''} conferido${r.conferidos > 1 ? 's' : ''}: NCM combina.`);
     } catch (e) { toast.error((e as Error).message); }

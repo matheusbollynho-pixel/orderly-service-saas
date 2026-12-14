@@ -979,6 +979,54 @@ Deno.serve(async (req) => {
       }
     }
 
+    // ---------------------------------------------------------------- check-up fiscal (só leitura)
+    // { acao: 'checkup' }: configuração, emissor/certificado, produtos e notas recusadas. Regras em _shared/fiscal/conferente.ts
+    if (p.acao === 'checkup') {
+      const desde = new Date(Date.now() - 30 * 86_400_000).toISOString()
+      const [{ data: emissor }, { data: revisao }, { data: pend }, { data: semCest }, { data: notas }, { data: ncmPad }] = await Promise.all([
+        admin.from('fiscal_emissores').select('uf, certificado_validade, certificado_conferido_em')
+          .eq('store_id', loja).eq('papel', 'vendas').eq('ambiente', amb).eq('ativo', true).maybeSingle(),
+        comoUsuario.rpc('ncm_revisao', { p_store_id: loja }),
+        admin.rpc('fiscal_ncm_ia_pendentes', { p_store_id: loja, p_limite: 1, p_ids: null }),
+        admin.from('inventory_products').select('csosn, cfop').eq('store_id', loja).eq('active', true)
+          .or('cest.is.null,cest.eq.').limit(20000),
+        admin.from('notas_fiscais').select('id, modelo, status, numero, serie, motivo, balcao_order_id, order_id, created_at')
+          .eq('store_id', loja).eq('ambiente', amb).gte('created_at', desde).order('created_at', { ascending: true }).limit(1000),
+        cfg.fiscal_ncm_padrao
+          ? admin.from('ncm_oficial').select('codigo, descricao_completa').eq('codigo', String(cfg.fiscal_ncm_padrao).replace(/\D/g, '')).maybeSingle()
+          : Promise.resolve({ data: null }),
+      ])
+      const conta = (m: string) => ((revisao ?? []) as { motivo: string }[]).filter((r) => r.motivo === m).length
+      const normal = cfg.fiscal_regime === 'normal'
+      const stSemCest = ((semCest ?? []) as { csosn: string | null; cfop: string | null }[]).filter((x) => normal
+        ? itemComSt(x.csosn, x.cfop)
+        : String(x.csosn || cfg.fiscal_csosn_padrao || '').replace(/\D/g, '') === '500').length
+      // Recusada/erro sem nota viva depois para a mesma venda/OS (manual: conta sempre)
+      const lista = (notas ?? []) as { id: string; modelo: string; status: string; numero: number | null; serie: string | null; motivo: string | null; balcao_order_id: string | null; order_id: string | null; created_at: string }[]
+      const recusadas = lista.filter((n) => ['rejeitada', 'erro'].includes(n.status) && !lista.some((m) => m.created_at > n.created_at
+        && !['rejeitada', 'erro'].includes(m.status)
+        && ((n.balcao_order_id && m.balcao_order_id === n.balcao_order_id) || (n.order_id && m.order_id === n.order_id))))
+      const avisos = checkupFiscal({
+        uf: emissor?.uf ?? null, ambiente: amb, regime: normal ? 'normal' : 'simples',
+        csosnPadrao: cfg.fiscal_csosn_padrao, cfopPadrao: cfg.fiscal_cfop_padrao,
+        ncmPadrao: cfg.fiscal_ncm_padrao ? String(cfg.fiscal_ncm_padrao).replace(/\D/g, '') : null,
+        ncmPadraoExiste: cfg.fiscal_ncm_padrao ? !!ncmPad : null, ncmPadraoDescricao: (ncmPad as { descricao_completa?: string } | null)?.descricao_completa ?? null,
+        icmsAliquota: cfg.fiscal_icms_aliquota != null ? Number(cfg.fiscal_icms_aliquota) : null,
+        fcpAliquota: cfg.fiscal_fcp_aliquota != null ? Number(cfg.fiscal_fcp_aliquota) : null,
+        pisCofinsCst: cfg.fiscal_pis_cofins_cst != null ? Number(cfg.fiscal_pis_cofins_cst) : null,
+        pisAliquota: cfg.fiscal_pis_aliquota != null ? Number(cfg.fiscal_pis_aliquota) : null,
+        cofinsAliquota: cfg.fiscal_cofins_aliquota != null ? Number(cfg.fiscal_cofins_aliquota) : null,
+        temContador: !!cfg.fiscal_contador_doc,
+        emissor: { existe: !!emissor, certificadoValidade: emissor?.certificado_validade ?? null, certificadoConferidoEm: emissor?.certificado_conferido_em ?? null },
+        produtos: {
+          semNcm: conta('sem_ncm'), naoExiste: conta('nao_existe'), capituloEstranho: conta('nao_combina'), iaNaoCombina: conta('ia_nao_combina'),
+          faltaIa: Number(((pend ?? []) as { faltam: number }[])[0]?.faltam ?? 0), stSemCest,
+        },
+        notasRecusadas: recusadas.map((n) => ({ numero: n.numero, serie: n.serie, modelo: n.modelo, motivo: n.motivo })),
+      })
+      return resp({ avisos, ambiente: amb, conferido_em: new Date().toISOString() })
+    }
+
     // ---------------------------------------------------------------- consultar / cancelar uma nota da loja
     const { data: nota } = await admin.from('notas_fiscais').select('id, modelo, emissor_id, fornecedor_nota_id, status, ambiente')
       .eq('id', p.nota_id).eq('store_id', loja).maybeSingle()
@@ -1027,54 +1075,6 @@ Deno.serve(async (req) => {
         cce_em: new Date().toISOString(), updated_at: new Date().toISOString(),
       }).eq('id', nota.id)
       return resp({ nota_id: nota.id, ok: true, protocolo })
-    }
-
-    // ---------------------------------------------------------------- check-up fiscal (só leitura)
-    // { acao: 'checkup' }: configuração, emissor/certificado, produtos e notas recusadas. Regras em _shared/fiscal/conferente.ts
-    if (p.acao === 'checkup') {
-      const desde = new Date(Date.now() - 30 * 86_400_000).toISOString()
-      const [{ data: emissor }, { data: revisao }, { data: pend }, { data: semCest }, { data: notas }, { data: ncmPad }] = await Promise.all([
-        admin.from('fiscal_emissores').select('uf, certificado_validade, certificado_conferido_em')
-          .eq('store_id', loja).eq('papel', 'vendas').eq('ambiente', amb).eq('ativo', true).maybeSingle(),
-        comoUsuario.rpc('ncm_revisao', { p_store_id: loja }),
-        admin.rpc('fiscal_ncm_ia_pendentes', { p_store_id: loja, p_limite: 1, p_ids: null }),
-        admin.from('inventory_products').select('csosn, cfop').eq('store_id', loja).eq('active', true)
-          .or('cest.is.null,cest.eq.').limit(20000),
-        admin.from('notas_fiscais').select('id, modelo, status, numero, serie, motivo, balcao_order_id, order_id, created_at')
-          .eq('store_id', loja).eq('ambiente', amb).gte('created_at', desde).order('created_at', { ascending: true }).limit(1000),
-        cfg.fiscal_ncm_padrao
-          ? admin.from('ncm_oficial').select('codigo, descricao_completa').eq('codigo', String(cfg.fiscal_ncm_padrao).replace(/\D/g, '')).maybeSingle()
-          : Promise.resolve({ data: null }),
-      ])
-      const conta = (m: string) => ((revisao ?? []) as { motivo: string }[]).filter((r) => r.motivo === m).length
-      const normal = cfg.fiscal_regime === 'normal'
-      const stSemCest = ((semCest ?? []) as { csosn: string | null; cfop: string | null }[]).filter((x) => normal
-        ? itemComSt(x.csosn, x.cfop)
-        : String(x.csosn || cfg.fiscal_csosn_padrao || '').replace(/\D/g, '') === '500').length
-      // Recusada/erro sem nota viva depois para a mesma venda/OS (manual: conta sempre)
-      const lista = (notas ?? []) as { id: string; modelo: string; status: string; numero: number | null; serie: string | null; motivo: string | null; balcao_order_id: string | null; order_id: string | null; created_at: string }[]
-      const recusadas = lista.filter((n) => ['rejeitada', 'erro'].includes(n.status) && !lista.some((m) => m.created_at > n.created_at
-        && !['rejeitada', 'erro'].includes(m.status)
-        && ((n.balcao_order_id && m.balcao_order_id === n.balcao_order_id) || (n.order_id && m.order_id === n.order_id))))
-      const avisos = checkupFiscal({
-        uf: emissor?.uf ?? null, ambiente: amb, regime: normal ? 'normal' : 'simples',
-        csosnPadrao: cfg.fiscal_csosn_padrao, cfopPadrao: cfg.fiscal_cfop_padrao,
-        ncmPadrao: cfg.fiscal_ncm_padrao ? String(cfg.fiscal_ncm_padrao).replace(/\D/g, '') : null,
-        ncmPadraoExiste: cfg.fiscal_ncm_padrao ? !!ncmPad : null, ncmPadraoDescricao: (ncmPad as { descricao_completa?: string } | null)?.descricao_completa ?? null,
-        icmsAliquota: cfg.fiscal_icms_aliquota != null ? Number(cfg.fiscal_icms_aliquota) : null,
-        fcpAliquota: cfg.fiscal_fcp_aliquota != null ? Number(cfg.fiscal_fcp_aliquota) : null,
-        pisCofinsCst: cfg.fiscal_pis_cofins_cst != null ? Number(cfg.fiscal_pis_cofins_cst) : null,
-        pisAliquota: cfg.fiscal_pis_aliquota != null ? Number(cfg.fiscal_pis_aliquota) : null,
-        cofinsAliquota: cfg.fiscal_cofins_aliquota != null ? Number(cfg.fiscal_cofins_aliquota) : null,
-        temContador: !!cfg.fiscal_contador_doc,
-        emissor: { existe: !!emissor, certificadoValidade: emissor?.certificado_validade ?? null, certificadoConferidoEm: emissor?.certificado_conferido_em ?? null },
-        produtos: {
-          semNcm: conta('sem_ncm'), naoExiste: conta('nao_existe'), capituloEstranho: conta('nao_combina'), iaNaoCombina: conta('ia_nao_combina'),
-          faltaIa: Number(((pend ?? []) as { faltam: number }[])[0]?.faltam ?? 0), stSemCest,
-        },
-        notasRecusadas: recusadas.map((n) => ({ numero: n.numero, serie: n.serie, modelo: n.modelo, motivo: n.motivo })),
-      })
-      return resp({ avisos, ambiente: amb, conferido_em: new Date().toISOString() })
     }
 
     return erro('Ação desconhecida')
