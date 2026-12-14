@@ -1,7 +1,8 @@
 // Nota fiscal › "Conferir dados fiscais": sugere os dados fiscais dos itens DIGITADOS À MÃO (sem produto no estoque).
 // Ordem de onde vem cada campo (nada é gravado aqui; quem vende confere e grava com fiscal_itens_avulsos_conferir):
 //  - já conferido antes pela loja (memória) → usa como está;
-//  - NCM e unidade: produtos PARECIDOS da própria loja (fiscal_parecidos); se não tiver parecido forte, a IA escolhe.
+//  - NCM e unidade: produtos PARECIDOS da própria loja (fiscal_parecidos); depois o que OUTRAS LOJAS conferiram
+//    (fiscal_outras_lojas: 2+ lojas concordando, só NCM e unidade, sem texto de outra loja); se nada disso, a IA escolhe.
 //    A IA só serve se o código existir na tabela NCM oficial; descrição vaga = "nao_sei" (fica para escolher à mão).
 //  - CEST: tabela oficial do Convênio ICMS 142/18 pelo NCM (sem IA). Ter CEST não quer dizer que tem ST.
 //  - CSOSN, CFOP e origem: o padrão da loja (como ela já emite). A IA não decide regra de imposto.
@@ -60,6 +61,10 @@ Responda um item por "i" recebido.`
 
 interface Memoria { descricao: string; ncm: string; unidade: string; cest: string | null; csosn: string; cfop: string; origem: number }
 interface Parecido { descricao: string; ncm: string; votos: number; parcela: number; exemplo: string; unidade: string }
+interface OutraLoja { descricao: string; ncm: string; lojas: number; unidade: string }
+
+// Base compartilhada entre lojas só vale depois do aviso de 15 dias da mudança nos Termos de Uso (cláusula 9).
+const COMPARTILHAR_DESDE = Date.parse('2026-12-29T00:00:00-03:00')
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
@@ -102,7 +107,15 @@ Deno.serve(async (req) => {
       for (const p of (par ?? []) as Parecido[]) parecidos.set(p.descricao, p)
     }
     const forte = (p?: Parecido) => !!p && p.votos >= 3 && Number(p.parcela) >= 0.6
-    const paraIa = faltam.filter((d) => !forte(parecidos.get(d)))
+
+    // O que outras lojas conferiram (só para o que não tem parecido forte na própria loja)
+    const outras = new Map<string, OutraLoja>()
+    const semForte = faltam.filter((d) => !forte(parecidos.get(d)))
+    if (semForte.length && Date.now() >= COMPARTILHAR_DESDE) {
+      const { data: ol } = await admin.rpc('fiscal_outras_lojas', { p_store_id: loja, p_descricoes: semForte })
+      for (const o of (ol ?? []) as OutraLoja[]) outras.set(o.descricao, o)
+    }
+    const paraIa = semForte.filter((d) => !outras.has(d))
 
     // IA: só o que não tem memória nem parecido forte
     const daIa = new Map<string, { ncm: string; unidade: string; motivo: string; opcoes: string[] }>()
@@ -168,6 +181,8 @@ Deno.serve(async (req) => {
       const p = parecidos.get(d)?.ncm
       if (a && a.length === 8) candidatos.add(a)
       if (p) candidatos.add(p)
+      const o = outras.get(d)?.ncm
+      if (o) candidatos.add(o)
       for (const o of daIa.get(d)?.opcoes ?? []) candidatos.add(o)
     }
     for (const m of memoria.values()) candidatos.add(m.ncm)
@@ -177,14 +192,16 @@ Deno.serve(async (req) => {
     const descNcm = new Map(((oficiais ?? []) as { codigo: string; descricao_completa: string }[]).map((o) => [o.codigo, o.descricao_completa]))
 
     // Escolha final de NCM e unidade por item
-    const escolha = new Map<string, { ncm: string | null; unidade: string; fonte: 'memoria' | 'parecido' | 'ia' | null; motivo: string | null }>()
+    const escolha = new Map<string, { ncm: string | null; unidade: string; fonte: 'memoria' | 'parecido' | 'outras_lojas' | 'ia' | null; motivo: string | null }>()
     for (const d of descricoes) {
       const m = memoria.get(d)
       if (m) { escolha.set(d, { ncm: m.ncm, unidade: m.unidade, fonte: 'memoria', motivo: null }); continue }
       const p = parecidos.get(d)
       const a = daIa.get(d)
       const txtParecido = p ? `igual a "${p.exemplo.slice(0, 60)}" (${p.votos} produto${p.votos > 1 ? 's' : ''} parecido${p.votos > 1 ? 's' : ''} da loja)` : null
+      const ol = outras.get(d)
       if (p && forte(p)) escolha.set(d, { ncm: p.ncm, unidade: p.unidade, fonte: 'parecido', motivo: txtParecido })
+      else if (ol && descNcm.has(ol.ncm)) escolha.set(d, { ncm: ol.ncm, unidade: ol.unidade, fonte: 'outras_lojas', motivo: `${ol.lojas} lojas conferiram esse código para item parecido` })
       else if (a && descNcm.has(a.ncm)) escolha.set(d, { ncm: a.ncm, unidade: a.unidade, fonte: 'ia', motivo: a.motivo })
       else if (p) escolha.set(d, { ncm: p.ncm, unidade: p.unidade, fonte: 'parecido', motivo: txtParecido })
       else escolha.set(d, { ncm: null, unidade: a?.unidade ?? 'UN', fonte: null, motivo: null })
@@ -203,7 +220,7 @@ Deno.serve(async (req) => {
       const m = memoria.get(d)
       const opcoes = e.ncm ? cestPorNcm.get(e.ncm) ?? [] : []
       // Outros códigos possíveis (IA em dúvida, parecido fraco), só os que existem na tabela oficial
-      const possiveis = m ? [] : [...new Set([...(daIa.get(d)?.opcoes ?? []), daIa.get(d)?.ncm ?? '', parecidos.get(d)?.ncm ?? ''])]
+      const possiveis = m ? [] : [...new Set([...(daIa.get(d)?.opcoes ?? []), daIa.get(d)?.ncm ?? '', parecidos.get(d)?.ncm ?? '', outras.get(d)?.ncm ?? ''])]
         .filter((n) => n && n !== e.ncm && descNcm.has(n)).slice(0, 4)
       const maisLongo = opcoes.length ? Math.max(...opcoes.map((o) => o.ncm.length)) : 0
       const melhores = [...new Set(opcoes.filter((o) => o.ncm.length === maisLongo).map((o) => o.cest))]

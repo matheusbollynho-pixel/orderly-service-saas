@@ -50,7 +50,7 @@ interface Linha {
   ncm_descricao: string | null;
   /** Outros NCM possíveis para o item (todos existem na tabela oficial) */
   ncm_opcoes?: { ncm: string; descricao: string }[];
-  fonte:'memoria' | 'parecido' | 'ia' | 'manual' | null;
+  fonte: 'memoria' | 'parecido' | 'outras_lojas' | 'ia' | 'manual' | null;
   motivo: string | null;
   unidade: string;
   cest: string | null;
@@ -63,6 +63,7 @@ interface Linha {
 const FONTE: Record<NonNullable<Linha['fonte']>, string> = {
   memoria: 'conferido antes pela loja',
   parecido: 'igual aos produtos parecidos da loja',
+  outras_lojas: 'conferido por outras lojas do SpeedSeekOS',
   ia: 'sugestão da IA',
   manual: 'escolhido agora',
 };
