@@ -105,7 +105,7 @@ Deno.serve(async (req) => {
         externalReference: `speedseek_store_${store_id}`,
       }),
     })
-    const customer = await createCustomer.json()
+    const customer = await createCustomer.json().catch(() => ({}))
     if (!createCustomer.ok || !customer?.id) {
       const errMsg = customer?.errors?.[0]?.description || 'Erro ao cadastrar no Asaas'
       return json({ error: errMsg, precisa_documento: true })
@@ -145,12 +145,14 @@ Deno.serve(async (req) => {
     }),
   })
 
-  const payment = await createRes.json()
-  console.log('Asaas create payment:', createRes.status, payment?.id, payment?.error)
+  const payment = await createRes.json().catch(() => ({}))
+  console.log('Asaas create payment:', createRes.status, payment?.id, payment?.error, JSON.stringify(payment?.errors ?? null))
 
   if (!createRes.ok || payment.error) {
-    const errMsg = payment?.errors?.[0]?.description || payment?.error || 'Erro ao criar cobrança no Asaas'
-    return json({ error: errMsg }, 400)
+    const errMsg = payment?.errors?.[0]?.description || payment?.error || `Erro ao criar cobrança no Asaas (${createRes.status})`
+    // 200 com { error }: o supabase-js só entrega o corpo com status 2xx; com 400 a tela mostrava
+    // "Edge Function returned a non-2xx status code" e o motivo do Asaas sumia
+    return json({ error: errMsg, asaas_status: createRes.status })
   }
 
   const paymentId = payment.id
@@ -159,7 +161,7 @@ Deno.serve(async (req) => {
   const pixRes = await fetch(`${ASAAS_API_URL}/payments/${paymentId}/pixQrCode`, {
     headers: { 'access_token': ASAAS_API_KEY },
   })
-  const pix = await pixRes.json()
+  const pix = await pixRes.json().catch(() => null)
   console.log('Asaas PIX QR:', pixRes.status, pix?.success)
 
   return json({
