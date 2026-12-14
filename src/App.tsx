@@ -1,6 +1,7 @@
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { ConfirmacaoHost } from "@/components/v2/Confirmacao";
+import { ConferenciaFiscalHost } from "@/components/fiscal/ConferirItensFiscais";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
@@ -224,6 +225,7 @@ const App = () => {
             <Toaster />
             <Sonner />
             <ConfirmacaoHost />
+            <ConferenciaFiscalHost />
             <BrowserRouter>
               <AppContent />
             </BrowserRouter>

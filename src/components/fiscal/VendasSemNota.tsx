@@ -101,9 +101,11 @@ export function VendasSemNota({ periodo, ambiente, onAbrirVenda }: { periodo: Pe
     for (const [i, v] of lista.entries()) {
       const cpf = (v.client_cpf ?? '').replace(/\D/g, '');
       try {
+        // Em lote não abre a conferência de cada venda: a venda com item à mão sem conferir fica na lista
+        // (o erro diz qual item); emitindo ela sozinha (no botão "Abrir"/na venda) a conferência abre.
         const r = await chamarFiscal<{ status: string; motivo?: string | null }>({
           acao: 'emitir_nfce', balcao_order_id: v.id, cpf: cpf.length === 11 || cpf.length === 14 ? cpf : null,
-        });
+        }, { semConferencia: true });
         if (r.status === 'autorizada') ok++;
         else if (r.status === 'rejeitada' || r.status === 'denegada') falhas.push(`#${String(v.numero).padStart(4, '0')}: ${r.motivo ?? 'recusada'}`);
         else aguardando++;

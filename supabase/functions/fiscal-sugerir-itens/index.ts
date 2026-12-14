@@ -1,0 +1,220 @@
+// Nota fiscal › "Conferir dados fiscais": sugere os dados fiscais dos itens DIGITADOS À MÃO (sem produto no estoque).
+// Ordem de onde vem cada campo (nada é gravado aqui; quem vende confere e grava com fiscal_itens_avulsos_conferir):
+//  - já conferido antes pela loja (memória) → usa como está;
+//  - NCM e unidade: produtos PARECIDOS da própria loja (fiscal_parecidos); se não tiver parecido forte, a IA escolhe.
+//    A IA só serve se o código existir na tabela NCM oficial; descrição vaga = "nao_sei" (fica para escolher à mão).
+//  - CEST: tabela oficial do Convênio ICMS 142/18 pelo NCM (sem IA). Ter CEST não quer dizer que tem ST.
+//  - CSOSN, CFOP e origem: o padrão da loja (como ela já emite). A IA não decide regra de imposto.
+// POST { descricoes: string[] } com o login do usuário.
+import Anthropic from 'npm:@anthropic-ai/sdk@1.8.0'
+import { zodOutputFormat } from 'npm:@anthropic-ai/sdk@1.8.0/helpers/zod'
+import { z } from 'npm:zod@4.6.7'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { checkAiBudget, logAiUsage } from '../_shared/aiUsage.ts'
+
+const URL = Deno.env.get('SUPABASE_URL')!
+const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
+const ANON = Deno.env.get('SUPABASE_ANON_KEY')!
+const MODELO = 'claude-haiku-5-5'
+const MAX_ITENS = 40
+
+const cors = {
+  'Access-Control-Allow-Origin': Deno.env.get('CORS_ALLOWED_ORIGIN') ?? '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey, x-client-info',
+}
+const resp = (corpo: unknown, status = 200) =>
+  new Response(JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json', ...cors } })
+const erro = (msg: string, status = 400) => resp({ error: msg }, status)
+
+const admin = createClient(URL, SERVICE, { auth: { autoRefreshToken: false, persistSession: false } })
+const claude = new Anthropic() // lê ANTHROPIC_API_KEY dos segredos da função
+
+const UNIDADES = ['UN', 'PC', 'JG', 'KT', 'PAR', 'CJ', 'CX', 'L', 'ML', 'KG', 'G', 'M'] as const
+
+const Resposta = z.object({
+  itens: z.array(z.object({
+    i: z.number().int(),
+    ncm: z.string(),
+    unidade: z.enum(UNIDADES),
+    motivo: z.string(),
+  })),
+})
+
+const INSTRUCOES = `Você ajuda uma loja/oficina brasileira a preencher a nota fiscal (NFC-e/NF-e) de itens que foram digitados à mão, sem cadastro no estoque.
+Para cada item, escolha o código NCM (8 dígitos, tabela NCM/TIPI vigente) e a unidade comercial.
+Regras:
+- Use só a descrição do item, o ramo da loja e a lista de NCM que a própria loja já usa. Não invente o que não está escrito.
+- Prefira um NCM da lista da loja quando ele descreve o item. Se nenhum servir, use o código oficial que você tem certeza que é o desse item.
+- Se não tiver certeza do código exato, responda "nao_sei". Errar NCM é problema fiscal; "nao_sei" é aceitável.
+- Descrição vaga ou que pode ser coisas diferentes ("PEÇA", "KIT", "DIVERSOS", "MATERIAL", "PRODUTO", só uma marca ou só um modelo de moto/carro): "nao_sei".
+- Serviço (mão de obra, instalação, revisão, frete): "nao_sei" (serviço não vai na nota de mercadoria).
+- Parte de moto que não tem posição própria na tabela costuma ser 8714.10.00 (partes e acessórios de motocicletas); parte de carro, 8708. Peça com posição própria (pneu, câmara, bateria, vela, lâmpada, óleo, rolamento, corrente, parafuso...) vai na posição dela.
+- "sugestao_da_loja" é o NCM que produtos parecidos do estoque da loja usam; confira se combina com a descrição antes de usar.
+- unidade: UN (unidade), PC (peça), JG (jogo), KT (kit), PAR (par), CJ (conjunto), CX (caixa), L (litro), ML, KG, G, M (metro). Na dúvida, UN. Gasolina/óleo a granel: L.
+- motivo: no máximo 12 palavras, em português, dizendo o que o item é (ex.: "pastilha de freio de moto: parte de motocicleta").
+Responda um item por "i" recebido.`
+
+interface Memoria { descricao: string; ncm: string; unidade: string; cest: string | null; csosn: string; cfop: string; origem: number }
+interface Parecido { descricao: string; ncm: string; votos: number; parcela: number; exemplo: string; unidade: string }
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
+  if (req.method !== 'POST') return erro('Método não permitido', 405)
+  try {
+    const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim()
+    if (!token) return erro('Não autorizado', 401)
+    const { data: u } = await admin.auth.getUser(token)
+    if (!u?.user) return erro('Não autorizado', 401)
+    const comoUsuario = createClient(URL, ANON, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } })
+    const { data: loja } = await comoUsuario.rpc('get_my_store_id')
+    if (!loja) return erro('Usuário sem loja', 403)
+    const { data: pode } = await comoUsuario.rpc('pode_acao', { acao: 'balcao' })
+    if (pode !== true) return erro('Sem permissão de Balcão.', 403)
+
+    const corpo = await req.json().catch(() => null) as { descricoes?: unknown } | null
+    const brutas = Array.isArray(corpo?.descricoes) ? corpo!.descricoes : []
+    const vistos = new Set<string>()
+    const descricoes = brutas.map((d) => String(d ?? '').replace(/\s+/g, ' ').trim().slice(0, 200))
+      .filter((d) => { const k = d.toUpperCase(); if (!d || vistos.has(k)) return false; vistos.add(k); return true })
+    if (!descricoes.length || descricoes.length > MAX_ITENS) return erro(`Informe de 1 a ${MAX_ITENS} itens.`)
+
+    const [{ data: mem }, { data: cfg }] = await Promise.all([
+      comoUsuario.rpc('fiscal_itens_avulsos_ler', { p_descricoes: descricoes }),
+      admin.from('store_settings').select('company_name, ia_ramo, ia_o_que_vende, fiscal_cfop_padrao, fiscal_csosn_padrao, fiscal_origem_padrao')
+        .eq('id', loja).single(),
+    ])
+    const memoria = new Map(((mem ?? []) as Memoria[]).map((m) => [m.descricao, m]))
+    const padrao = {
+      csosn: String(cfg?.fiscal_csosn_padrao ?? '102'),
+      cfop: String(cfg?.fiscal_cfop_padrao ?? '5102'),
+      origem: Number(cfg?.fiscal_origem_padrao ?? 0),
+    }
+    const faltam = descricoes.filter((d) => !memoria.has(d))
+
+    // Produtos parecidos da loja (forte = 3+ produtos e 60%+ dos parecidos no mesmo NCM)
+    const parecidos = new Map<string, Parecido>()
+    if (faltam.length) {
+      const { data: par } = await admin.rpc('fiscal_parecidos', { p_store_id: loja, p_descricoes: faltam })
+      for (const p of (par ?? []) as Parecido[]) parecidos.set(p.descricao, p)
+    }
+    const forte = (p?: Parecido) => !!p && p.votos >= 3 && Number(p.parcela) >= 0.6
+    const paraIa = faltam.filter((d) => !forte(parecidos.get(d)))
+
+    // IA: só o que não tem memória nem parecido forte
+    const daIa = new Map<string, { ncm: string; unidade: string; motivo: string }>()
+    let ia: 'ok' | 'nao_precisou' | 'desligada' | 'sem_limite' | 'sem_plano' | 'falhou' = 'nao_precisou'
+    if (paraIa.length) {
+      const orcamento = await checkAiBudget(admin, loja, 'fiscal')
+      if (orcamento.desligada) ia = 'desligada'
+      else if (!orcamento.allowed) ia = orcamento.budgetBrl > 0 ? 'sem_limite' : 'sem_plano'
+      else {
+        // NCM que a loja já usa no estoque (prática da loja), com a descrição oficial
+        const { data: usados } = await admin.from('inventory_products').select('ncm').eq('store_id', loja).eq('active', true)
+          .not('ncm', 'is', null).limit(5000)
+        const conta = new Map<string, number>()
+        for (const r of (usados ?? []) as { ncm: string }[]) {
+          const n = String(r.ncm).replace(/\D/g, '')
+          if (n.length === 8 && !/^0+$/.test(n)) conta.set(n, (conta.get(n) ?? 0) + 1)
+        }
+        const top = [...conta.entries()].sort((a, b) => b[1] - a[1]).slice(0, 60).map(([n]) => n)
+        const { data: ofTop } = top.length
+          ? await admin.from('ncm_oficial').select('codigo, descricao_completa, capitulo').in('codigo', top)
+          : { data: [] }
+        const ncmDaLoja = ((ofTop ?? []) as { codigo: string; descricao_completa: string; capitulo: number }[])
+          .filter((o) => !(o.capitulo >= 1 && o.capitulo <= 21))
+          .map((o) => ({ ncm: o.codigo, descricao: o.descricao_completa.slice(-140) }))
+        const dados = {
+          loja: { nome: cfg?.company_name ?? null, ramo: cfg?.ia_ramo ?? null, o_que_vende: cfg?.ia_o_que_vende ?? null },
+          ncm_que_a_loja_usa: ncmDaLoja,
+          itens: paraIa.map((d, i) => ({ i, descricao: d, sugestao_da_loja: parecidos.get(d)?.ncm ?? null })),
+        }
+        try {
+          const r = await claude.messages.parse({
+            model: MODELO,
+            max_tokens: 8000,
+            output_config: { format: zodOutputFormat(Resposta), effort: 'low' },
+            system: INSTRUCOES,
+            messages: [{ role: 'user', content: `DADOS (JSON):\n${JSON.stringify(dados)}` }],
+          })
+          await logAiUsage(admin, loja, 'fiscal-sugerir-itens', { model: MODELO, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens })
+          if (r.stop_reason === 'refusal' || r.stop_reason === 'max_tokens' || !r.parsed_output) {
+            console.error('fiscal-sugerir-itens: sem resposta utilizável', r.stop_reason)
+            ia = 'falhou'
+          } else {
+            ia = 'ok'
+            for (const x of r.parsed_output.itens) {
+              const d = paraIa[x.i]
+              if (d) daIa.set(d, { ncm: x.ncm.replace(/\D/g, ''), unidade: x.unidade, motivo: x.motivo.slice(0, 120) })
+            }
+          }
+        } catch (e) {
+          console.error('fiscal-sugerir-itens: erro da IA', e instanceof Anthropic.APIError ? `${e.status} ${e.message}` : e)
+          ia = 'falhou'
+        }
+      }
+    }
+
+    // Só vale NCM que existe na tabela oficial
+    const candidatos = new Set<string>()
+    for (const d of faltam) {
+      const a = daIa.get(d)?.ncm
+      const p = parecidos.get(d)?.ncm
+      if (a && a.length === 8) candidatos.add(a)
+      if (p) candidatos.add(p)
+    }
+    for (const m of memoria.values()) candidatos.add(m.ncm)
+    const { data: oficiais } = candidatos.size
+      ? await admin.from('ncm_oficial').select('codigo, descricao_completa').in('codigo', [...candidatos])
+      : { data: [] }
+    const descNcm = new Map(((oficiais ?? []) as { codigo: string; descricao_completa: string }[]).map((o) => [o.codigo, o.descricao_completa]))
+
+    // Escolha final de NCM e unidade por item
+    const escolha = new Map<string, { ncm: string | null; unidade: string; fonte: 'memoria' | 'parecido' | 'ia' | null; motivo: string | null }>()
+    for (const d of descricoes) {
+      const m = memoria.get(d)
+      if (m) { escolha.set(d, { ncm: m.ncm, unidade: m.unidade, fonte: 'memoria', motivo: null }); continue }
+      const p = parecidos.get(d)
+      const a = daIa.get(d)
+      const txtParecido = p ? `igual a "${p.exemplo.slice(0, 60)}" (${p.votos} produto${p.votos > 1 ? 's' : ''} parecido${p.votos > 1 ? 's' : ''} da loja)` : null
+      if (p && forte(p)) escolha.set(d, { ncm: p.ncm, unidade: p.unidade, fonte: 'parecido', motivo: txtParecido })
+      else if (a && descNcm.has(a.ncm)) escolha.set(d, { ncm: a.ncm, unidade: a.unidade, fonte: 'ia', motivo: a.motivo })
+      else if (p) escolha.set(d, { ncm: p.ncm, unidade: p.unidade, fonte: 'parecido', motivo: txtParecido })
+      else escolha.set(d, { ncm: null, unidade: a?.unidade ?? 'UN', fonte: null, motivo: null })
+    }
+
+    // CEST pela tabela oficial (prefixo mais longo). Mais de um possível = a pessoa escolhe.
+    const ncmsFinais = [...new Set([...escolha.values()].map((e) => e.ncm).filter(Boolean))] as string[]
+    const cestPorNcm = new Map<string, { cest: string; descricao: string; ncm: string }[]>()
+    await Promise.all(ncmsFinais.map(async (n) => {
+      const { data } = await admin.rpc('cest_do_ncm', { p_ncm: n })
+      cestPorNcm.set(n, (data ?? []) as { cest: string; descricao: string; ncm: string }[])
+    }))
+
+    const itens = descricoes.map((d) => {
+      const e = escolha.get(d)!
+      const m = memoria.get(d)
+      const opcoes = e.ncm ? cestPorNcm.get(e.ncm) ?? [] : []
+      const maisLongo = opcoes.length ? Math.max(...opcoes.map((o) => o.ncm.length)) : 0
+      const melhores = [...new Set(opcoes.filter((o) => o.ncm.length === maisLongo).map((o) => o.cest))]
+      return {
+        descricao: d,
+        conferido: !!m,
+        ncm: e.ncm,
+        ncm_descricao: e.ncm ? descNcm.get(e.ncm) ?? null : null,
+        fonte: e.fonte,
+        motivo: e.motivo,
+        unidade: e.unidade,
+        cest: m ? m.cest : melhores.length === 1 ? melhores[0] : null,
+        cest_opcoes: opcoes.slice(0, 20).map((o) => ({ cest: o.cest, descricao: o.descricao.slice(0, 160) })),
+        csosn: m?.csosn ?? padrao.csosn,
+        cfop: m?.cfop ?? padrao.cfop,
+        origem: m?.origem ?? padrao.origem,
+      }
+    })
+    return resp({ itens, ia })
+  } catch (e) {
+    console.error('fiscal-sugerir-itens:', e)
+    return erro('Não consegui sugerir agora. Tente de novo.', 500)
+  }
+})

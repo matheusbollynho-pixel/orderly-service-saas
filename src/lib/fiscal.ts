@@ -94,16 +94,44 @@ ${a.pdf}`)}`, '_blank', 'noopener');
 }
 export const urlXml = (n: NotaFiscal) => (n.fornecedor_nota_id ? `${base(n.ambiente)}/${caminho[n.modelo]}/${n.fornecedor_nota_id}/xml` : null);
 
-/** Chama a função do servidor e devolve o erro já em português. */
-export async function chamarFiscal<T = Record<string, unknown>>(corpo: Record<string, unknown>): Promise<T> {
+/** A nota parou porque tem item digitado à mão sem dados fiscais conferidos (lista em `conferir`). */
+export class ErroConferirFiscal extends Error {
+  constructor(message: string, public conferir: string[]) { super(message); }
+}
+
+// Quem abre a janela "Conferir dados fiscais" (ConferenciaFiscalHost, montado uma vez no App).
+type AbrirConferencia = (descricoes: string[], corpo: Record<string, unknown>) => void;
+let abrirConferencia: AbrirConferencia | null = null;
+export function registrarConferenciaFiscal(fn: AbrirConferencia | null) { abrirConferencia = fn; }
+
+/**
+ * Chama a função do servidor e devolve o erro já em português.
+ * Item à mão sem conferência: abre a janela de conferência (que emite de novo depois de gravar) e lança
+ * ErroConferirFiscal. Em lote (várias notas seguidas), passe { semConferencia: true } para não abrir uma janela por venda.
+ */
+export async function chamarFiscal<T = Record<string, unknown>>(corpo: Record<string, unknown>, opcoes?: { semConferencia?: boolean }): Promise<T> {
   const { data, error } = await supabase.functions.invoke('fiscal', { body: corpo });
+  let msg: string | null = null;
+  let conferir: string[] | null = null;
   if (error) {
     // Erro HTTP: a mensagem útil vem no corpo da resposta
-    let msg = error.message;
-    try { const j = await (error as { context?: Response }).context?.json(); if (j?.error) msg = j.error; } catch { /* mantém */ }
+    msg = error.message;
+    try {
+      const j = await (error as { context?: Response }).context?.json();
+      if (j?.error) msg = j.error;
+      if (Array.isArray(j?.conferir)) conferir = j.conferir.map(String);
+    } catch { /* mantém */ }
+  } else if (data?.error) {
+    msg = data.error;
+    if (Array.isArray(data?.conferir)) conferir = data.conferir.map(String);
+  }
+  if (msg !== null) {
+    if (conferir?.length) {
+      if (!opcoes?.semConferencia) abrirConferencia?.(conferir, corpo);
+      throw new ErroConferirFiscal(msg, conferir);
+    }
     throw new Error(msg);
   }
-  if (data?.error) throw new Error(data.error);
   return data as T;
 }
 

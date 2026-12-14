@@ -2,7 +2,7 @@
 // store_settings.ia_desligadas guarda os ids DESLIGADOS (vazio = tudo ligado).
 // O atendimento no WhatsApp usa o campo antigo ai_enabled (não entra em ia_desligadas).
 
-export type IaId = 'atendimento' | 'aniversario' | 'financeiro' | 'contabilidade' | 'produto' | 'cotacao'
+export type IaId = 'atendimento' | 'aniversario' | 'financeiro' | 'contabilidade' | 'produto' | 'cotacao' | 'fiscal'
 
 export type CategoriaIa = 'Atendimento' | 'Financeiro' | 'Estoque e compras'
 
@@ -51,6 +51,13 @@ export const IAS: IaCatalogo[] = [
     desligada: 'O resultado do mês continua, mas a categoria de cada saída é escolhida à mão.',
     onde: 'Relatórios › Resultado',
     funcoes: ['contabil-classificar'],
+  },
+  {
+    id: 'fiscal', nome: 'Dados fiscais do item à mão', categoria: 'Financeiro',
+    oQueFaz: 'Na nota fiscal, sugere o NCM e a unidade do item digitado à mão (sem produto no estoque). CEST vem da tabela oficial e CSOSN/CFOP do padrão da loja. Você confere antes de emitir.',
+    desligada: 'O item à mão continua precisando de conferência, mas a sugestão vem só dos produtos parecidos da loja (ou você escolhe o NCM na lista oficial).',
+    onde: 'Nota fiscal',
+    funcoes: ['fiscal-sugerir-itens'],
   },
   {
     id: 'produto', nome: 'Preencher produto com IA', categoria: 'Estoque e compras',

@@ -26,6 +26,15 @@ const resp = (corpo: unknown, status = 200) =>
   new Response(JSON.stringify(corpo), { status, headers: { 'Content-Type': 'application/json', ...cors } })
 const erro = (msg: string, status = 400) => resp({ error: msg }, status)
 
+// Item digitado à mão (sem produto) que a loja ainda não conferiu: a nota não sai com dado chutado.
+// O app recebe a lista em "conferir" e abre a conferência (fiscal-sugerir-itens + fiscal_itens_avulsos_conferir).
+class FaltaConferir extends Error {
+  constructor(public descricoes: string[]) {
+    super(`Confira os dados fiscais (NCM) ${descricoes.length === 1 ? 'do item digitado à mão' : `dos ${descricoes.length} itens digitados à mão`}: ${descricoes.slice(0, 5).join(', ')}${descricoes.length > 5 ? '…' : ''}.`)
+  }
+}
+const erroConferir = (e: FaltaConferir) => resp({ error: e.message, conferir: e.descricoes }, 400)
+
 const admin = createClient(URL, SERVICE, { auth: { autoRefreshToken: false, persistSession: false } })
 
 // Grava o que o fornecedor devolveu na nossa nota
@@ -109,15 +118,35 @@ Deno.serve(async (req) => {
       cofinsAliquota: Number(cfg.fiscal_cofins_aliquota ?? 3),
       fcpAliquota: cfg.fiscal_fcp_aliquota != null ? Number(cfg.fiscal_fcp_aliquota) : null,
     })
-    // Itens com os dados fiscais do cadastro do produto (item digitado à mão usa os padrões da loja)
+    // Itens com os dados fiscais do cadastro do produto. Item digitado à mão (sem produto) usa o que a loja
+    // conferiu para aquela descrição (fiscal_itens_avulsos); se nunca foi conferido, a nota não sai (FaltaConferir).
+    // A "Taxa de entrega" do pedido do site é exceção: na NF-e ela vira frete e sai da lista de itens.
     const itensComFiscal = async (linhas: { description: string; quantity: number; unit_price: number; product_id: string | null }[]): Promise<ItemVenda[]> => {
       const ids = [...new Set(linhas.map((i) => i.product_id).filter(Boolean))] as string[]
       const { data: prods } = ids.length
         ? await admin.from('inventory_products').select('id, code, barcode, unit, ncm, cest, cfop, csosn, origem_fiscal, pis_cofins_cst').eq('store_id', loja).in('id', ids)
         : { data: [] }
       const porId = new Map((prods ?? []).map((x: Record<string, unknown>) => [x.id as string, x]))
+      const descr = (i: { description: string }) => String(i.description ?? '').replace(/\s+/g, ' ').trim()
+      const avulsas = [...new Set(linhas.filter((i) => !i.product_id && !/^taxa de entrega/i.test(descr(i))).map(descr).filter(Boolean))]
+      const conferidos = new Map<string, Record<string, unknown>>()
+      if (avulsas.length) {
+        const { data: mem, error: memErr } = await admin.rpc('fiscal_itens_avulsos_ler', { p_descricoes: avulsas, p_store_id: loja })
+        if (memErr) throw new Error(`Não consegui ler os dados fiscais dos itens digitados à mão: ${memErr.message}`)
+        for (const m of (mem ?? []) as Record<string, unknown>[]) conferidos.set(String(m.descricao), m)
+        const falta = avulsas.filter((d) => !conferidos.has(d))
+        if (falta.length) throw new FaltaConferir(falta)
+      }
       return linhas.map((i) => {
         const pr = (i.product_id ? porId.get(i.product_id) : null) as Record<string, unknown> | null
+        const av = i.product_id ? null : conferidos.get(descr(i)) ?? null
+        if (av) {
+          return {
+            codigo: '', descricao: descr(i) || 'ITEM', quantidade: Number(i.quantity), valorUnitario: Number(i.unit_price),
+            unidade: String(av.unidade), ncm: String(av.ncm), cfop: String(av.cfop), csosn: String(av.csosn),
+            origem: Number(av.origem), gtin: null, cest: (av.cest as string) ?? null, pisCofinsCst: null,
+          }
+        }
         return {
           codigo: String(pr?.code ?? ''), descricao: String(i.description ?? '').trim() || 'ITEM', quantidade: Number(i.quantity), valorUnitario: Number(i.unit_price),
           unidade: String(pr?.unit ?? 'UN'), ncm: (pr?.ncm as string) ?? null, cfop: (pr?.cfop as string) ?? null,
@@ -484,7 +513,7 @@ Deno.serve(async (req) => {
         // Nada foi enviado: a nota nova sai do caminho (o crédito volta) e o erro aparece para corrigir o cadastro
         if (reenviar) await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message) }).eq('id', notaId)
         else await admin.from('notas_fiscais').delete().eq('id', notaId)
-        return erro((e as Error).message)
+        return e instanceof FaltaConferir ? erroConferir(e) : erro((e as Error).message)
       }
       await admin.from('notas_fiscais').update({ valor: corpo.total.invoiceAmount }).eq('id', notaId)
       try {
@@ -980,6 +1009,7 @@ Deno.serve(async (req) => {
 
     return erro('Ação desconhecida')
   } catch (e) {
+    if (e instanceof FaltaConferir) return erroConferir(e)
     console.error('fiscal:', e)
     return erro(String((e as Error).message ?? e), 500)
   }
