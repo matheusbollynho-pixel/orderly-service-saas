@@ -72,6 +72,8 @@ export interface VendaNfce {
   emitidaEm?: string
   /** CPF/CNPJ autorizados a baixar o XML na SEFAZ (grupo autXML): o escritório de contabilidade */
   autorizadosXml?: string[]
+  /** Informações complementares [infCpl], ex.: "Venda #0283" para achar a venda pelo PDF da nota */
+  observacao?: string | null
 }
 
 /** CNPJ da SEFAZ-BA: a Bahia exige o grupo autXML na NF-e; sem contador, informa este (rejeição 486). */
@@ -242,6 +244,7 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
     operationNature: 'Venda de Mercadoria',
     sendEmailToCustomer: false,
     ...(v.autorizadosXml?.length ? { authorizedPersons: v.autorizadosXml.slice(0, 10) } : {}),
+    ...(v.observacao ? { additionalInformation: v.observacao.slice(0, 2000) } : {}),
     ...(cpf.length === 11 || cpf.length === 14 ? { receiver: { federalTaxNumber: cpf } } : {}),
     items: corpoItens,
     payments,
@@ -276,7 +279,6 @@ export interface VendaNfe extends VendaNfce {
   ufEmitente: string
   /** Cliente vai revender/usar na produção? (lojista com IE = sim). Padrão: contribuinte com IE não é consumidor final */
   consumidorFinal?: boolean
-  observacao?: string | null
   /** Frete cobrado do cliente (pedido do site): vai em vFrete, dividido nos itens, e soma no total da nota */
   frete?: number
   /** Mercadoria sai para entrega/envio por conta da loja (modFrete 0 = CIF) */

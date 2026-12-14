@@ -166,6 +166,8 @@ Deno.serve(async (req) => {
     type Fonte = {
       coluna: 'balcao_order_id' | 'order_id'; id: string; origem: 'balcao' | 'os' | 'site'; nome: string
       itens: ItemVenda[]; desconto: number; formas: { forma: string; valor: number }[]; cpf: string | null; online: boolean
+      /** Vai nas informações complementares da nota, ex.: "Venda #0283" (OS não tem número curto) */
+      ref: string | null
     }
     const num = (v: unknown) => Number(v) || 0
     const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
@@ -213,11 +215,11 @@ Deno.serve(async (req) => {
         if (!pc.linhas.length) return 'Esta OS não tem peças com valor. A mão de obra vai na nota de serviço (NFS-e).'
         return {
           coluna: 'order_id', id: os.id, origem: 'os', nome: 'OS', itens: await itensComFiscal(pc.linhas), desconto: pc.descontoPecas,
-          formas: pc.formas.length ? pc.formas : [{ forma: 'dinheiro', valor: 0 }], cpf: os.client_cpf ?? null, online: false,
+          formas: pc.formas.length ? pc.formas : [{ forma: 'dinheiro', valor: 0 }], cpf: os.client_cpf ?? null, online: false, ref: null,
         }
       }
       const { data: venda } = await admin.from('balcao_orders')
-        .select('id, status, discount_amount, payment_method, payment_methods, client_cpf, venda_online, balcao_items(description, quantity, unit_price, product_id, is_service)')
+        .select('id, numero, status, discount_amount, payment_method, payment_methods, client_cpf, venda_online, balcao_items(description, quantity, unit_price, product_id, is_service)')
         .eq('id', balcaoId).eq('store_id', loja).maybeSingle()
       if (!venda) return 'Venda não encontrada.'
       if (venda.status !== 'finalizada') return 'Só dá para emitir nota de venda finalizada.'
@@ -233,6 +235,7 @@ Deno.serve(async (req) => {
         coluna: 'balcao_order_id', id: venda.id, origem: venda.venda_online ? 'site' : 'balcao', nome: 'venda',
         itens: await itensComFiscal(produtos), desconto: produtos.length === todos.length || !(brutoTudo > 0) ? descVenda : r2(descVenda * (brutoProd / brutoTudo)),
         formas: formasDaVenda(venda), cpf: venda.client_cpf ?? null, online: !!venda.venda_online,
+        ref: venda.numero != null ? `Venda #${String(venda.numero).padStart(4, '0')}` : null,
       }
     }
 
@@ -322,7 +325,7 @@ Deno.serve(async (req) => {
         corpo = montarNfce({
           idIntegracao: notaId!, itens: fonte.itens, desconto: fonte.desconto, pagamentos: fonte.formas,
           cpf: p.cpf || fonte.cpf, online: fonte.online, emitidaEm: agoraBrasilia(),
-          autorizadosXml: autorizadosXml(cfg.fiscal_contador_doc, emissor.uf),
+          autorizadosXml: autorizadosXml(cfg.fiscal_contador_doc, emissor.uf), observacao: fonte.ref,
         }, padroes())
       } catch (e) {
         await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message) }).eq('id', notaId)
@@ -601,7 +604,8 @@ Deno.serve(async (req) => {
       try {
         corpo = montarNfe({
           idIntegracao: notaId!, itens, desconto, pagamentos, emitidaEm: agoraBrasilia(),
-          destinatario: q.destinatario, ufEmitente, consumidorFinal: q.consumidor_final, observacao: q.observacao ?? null,
+          destinatario: q.destinatario, ufEmitente, consumidorFinal: q.consumidor_final,
+          observacao: [fonte?.ref, q.observacao].filter(Boolean).join(' - ') || null,
           autorizadosXml: autorizadosXml(cfg.fiscal_contador_doc, ufEmitente), online: !!fonte?.online,
           ...(fonte && q.frete ? { frete: r2(Number(q.frete) || 0) } : {}),
           ...(q.com_entrega ? { comEntrega: true } : {}), ...(q.enviar_email ? { enviarEmail: true } : {}),
