@@ -178,8 +178,9 @@ Deno.serve(async (req) => {
     // cancelada, tira de novo (só se foi o sistema que marcou aquele número)
     const NFSE_POR = 'Sistema (NFS-e)'
     const marcarNfseNaOs = async (notaId: string) => {
-      const { data: n } = await admin.from('notas_fiscais').select('modelo, order_id, status, numero').eq('id', notaId).single()
-      if (n?.modelo !== 'nfse' || !n.order_id || !n.numero) return
+      const { data: n } = await admin.from('notas_fiscais').select('modelo, order_id, status, numero, ambiente').eq('id', notaId).single()
+      // Nota de teste (sandbox) não vale: não marca a OS como "NFS-e emitida" no relatório
+      if (n?.modelo !== 'nfse' || !n.order_id || !n.numero || n.ambiente !== 'producao') return
       if (n.status === 'autorizada') {
         await admin.from('service_orders').update({ nfse_numero: String(n.numero), nfse_emitida_em: new Date().toISOString(), nfse_por: NFSE_POR })
           .eq('id', n.order_id).eq('store_id', loja).is('nfse_numero', null)
