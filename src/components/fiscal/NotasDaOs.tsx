@@ -12,6 +12,7 @@ import { docDaNota } from '@/lib/documento';
 import { STATUS_NOTA, ErroConferirFiscal, chamarFiscal, emAndamento, urlPdf, abrirPdf, enviarNotaWhatsApp, type NotaFiscal } from '@/lib/fiscal';
 import { NotaFiscalVenda, useNotaDaVenda } from './NotaFiscalVenda';
 import { EntenderErroNota } from './ConferenteFiscal';
+import { NovaNfe } from './NovaNfe';
 
 const brl = (v: number | null) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const qtd = (t: unknown) => Number(String(t ?? '').trim().replace(',', '.').match(/^-?(?:\d+(?:\.\d*)?|\.\d+)/)?.[0] ?? 0);
@@ -39,20 +40,24 @@ export function NotasDaOs(props: Props) {
   const [emitindo, setEmitindo] = useState(false);
   const [aberto, setAberto] = useState(false);
   const [escolha, setEscolha] = useState<Escolha | null>(null);
+  const [pecasEm, setPecasEm] = useState<'nfce' | 'nfe'>('nfce');
+  const [nfeAberta, setNfeAberta] = useState(false);
 
   if (!ativo) return null;
   // Loja sem NFS-e: como sempre foi (só a nota das peças)
   if (!nfse) return <NotaFiscalVenda orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} clientId={props.clientId} clientNome={props.clientNome} />;
 
   const duas = temPecas && temServico && podeEmitir(notaPecas) && podeEmitir(notaServ);
-  const emitirDuas = async () => {
+  // Peças em NF-e: o formulário do cliente abre e, quando a NF-e é enviada, a nota de serviço sai em seguida
+  const emitirDuas = async (soServico = false) => {
     const d = String(clientCpf ?? '').replace(/\D/g, '');
     const cpf = d.length === 11 || d.length === 14 ? d : null;
     setEmitindo(true);
     const msgs: string[] = [];
     let falhou = false;
     // Uma não depende da outra: se a das peças parar (ex.: conferir item à mão), a de serviço sai mesmo assim
-    for (const [acao, nome] of [['emitir_nfce', 'Peças'], ['emitir_nfse', 'Serviço']] as const) {
+    const passos = [['emitir_nfce', 'Peças'], ['emitir_nfse', 'Serviço']] as const;
+    for (const [acao, nome] of soServico ? passos.slice(1) : passos) {
       try {
         const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao, order_id: orderId, cpf });
         msgs.push(`${nome}: ${r.status === 'autorizada' ? 'autorizada' : r.status === 'rejeitada' ? `rejeitada (${r.motivo ?? 'veja abaixo'})` : 'enviada, aguardando'}`);
@@ -105,10 +110,26 @@ export function NotasDaOs(props: Props) {
           )}
           {atual === 'duas' && (
             <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5 space-y-2">
-              <p className="text-[11px] text-muted-foreground">Emite a nota das peças (NFC-e) e a nota de serviço (NFS-e) da mão de obra. Uma não depende da outra.</p>
-              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={emitindo} onClick={emitirDuas}>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground shrink-0">Peças em:</span>
+                <div className="grid flex-1 grid-cols-2 gap-1 rounded-md bg-muted p-0.5" role="radiogroup" aria-label="Nota das peças">
+                  {([['nfce', 'Cupom (NFC-e)'], ['nfe', 'NF-e']] as const).map(([id, nome]) => (
+                    <button key={id} type="button" role="radio" aria-checked={pecasEm === id} onClick={() => setPecasEm(id)}
+                      className={`h-7 rounded text-xs font-medium transition-colors ${pecasEm === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                      {nome}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {pecasEm === 'nfce'
+                  ? 'Emite o cupom das peças e a nota de serviço (NFS-e) da mão de obra. Uma não depende da outra.'
+                  : 'Abre os dados do cliente para a NF-e das peças (CPF ou CNPJ e endereço). Quando a NF-e for enviada, a nota de serviço sai em seguida.'}
+              </p>
+              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={emitindo}
+                onClick={() => (pecasEm === 'nfe' ? setNfeAberta(true) : emitirDuas())}>
                 {emitindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
-                Emitir as 2 notas (peças + serviço)
+                {pecasEm === 'nfe' ? 'Emitir NF-e + nota de serviço' : 'Emitir as 2 notas (peças + serviço)'}
               </Button>
             </div>
           )}
@@ -116,6 +137,9 @@ export function NotasDaOs(props: Props) {
           {atual === 'servico' && <NotaServicoOs orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} />}
         </>
       )}
+      {/* Fora das abas: depois que a NF-e sai, a aba "As 2 notas" some, mas a janela e a nota de serviço precisam continuar */}
+      <NovaNfe aberto={nfeAberta} onFechar={() => setNfeAberta(false)} onEnviada={() => { void emitirDuas(true); }}
+        orderId={orderId} clientId={props.clientId} clientNome={props.clientNome} clientDoc={clientCpf} />
     </div>
   );
 }

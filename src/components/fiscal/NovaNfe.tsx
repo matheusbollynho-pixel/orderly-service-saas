@@ -1,4 +1,4 @@
-// "Nova NF-e" (nota grande, cliente com CNPJ): a partir de uma venda do balcão ou avulsa (itens digitados).
+// "Nova NF-e" (nota grande, cliente com CPF ou CNPJ e endereço): a partir de uma venda do balcão ou avulsa (itens digitados).
 // Dados do cliente vêm do cadastro (se a venda tem cliente) e do "Buscar CNPJ". A IE é digitada à mão.
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -30,9 +30,11 @@ function C({ l, children, className = '' }: { l: string; children: React.ReactNo
   return <div className={`space-y-1 ${className}`}><Label className="text-xs text-muted-foreground">{l}</Label>{children}</div>;
 }
 
-export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, clientNome, clientDoc }: {
+export function NovaNfe({ aberto, onFechar, onEnviada, balcaoOrderId, orderId, clientId, clientNome, clientDoc }: {
   aberto: boolean;
   onFechar: () => void;
+  /** Chamado quando a NF-e foi enviada (autorizada, recusada ou aguardando), antes de fechar. Fechar sem enviar não chama. */
+  onEnviada?: () => void;
   /** Venda do balcão (itens e pagamento vêm dela). Sem venda nem OS = NF-e avulsa. */
   balcaoOrderId?: string;
   /** OS: a NF-e leva só as peças */
@@ -156,6 +158,7 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
     esperandoConferencia.current = false;
     qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
     if (balcaoOrderId || orderId) qc.invalidateQueries({ queryKey: ['nota-venda', balcaoOrderId ?? orderId] });
+    onEnviada?.();
     onFechar();
   };
   const concluirRef = useRef(concluir);
@@ -175,7 +178,7 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
   return (
     <Dialog open={aberto} onOpenChange={(o) => { if (!o) onFechar(); }}>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-        <DialogHeader><DialogTitle>{balcaoOrderId ? 'NF-e desta venda (cliente com CNPJ)' : orderId ? 'NF-e das peças desta OS (cliente com CNPJ)' : 'Nova NF-e avulsa'}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{balcaoOrderId ? 'NF-e desta venda' : orderId ? 'NF-e das peças desta OS' : 'Nova NF-e avulsa'}</DialogTitle></DialogHeader>
         <div className="space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <C l="CNPJ (ou CPF)">
@@ -188,7 +191,7 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
                 )}
               </div>
             </C>
-            <C l="Razão social"><Input value={d.nome} onChange={(e) => set('nome', e.target.value)} /></C>
+            <C l={ehCnpj ? 'Razão social' : 'Nome do cliente'}><Input value={d.nome} onChange={(e) => set('nome', e.target.value)} /></C>
             <C l="Inscrição Estadual (IE)"><Input value={d.ie} onChange={(e) => set('ie', e.target.value)} placeholder="Números ou ISENTO" /></C>
             <C l="Contribuinte de ICMS?">
               <select value={d.ieIndicador} onChange={(e) => set('ieIndicador', e.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm">

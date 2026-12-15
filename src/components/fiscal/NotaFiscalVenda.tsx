@@ -177,7 +177,7 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
                 {nota && nota.modelo === 'nfce' && !['cancelada', 'inutilizada'].includes(nota.status) ? 'Corrigir e enviar de novo' : 'Emitir nota fiscal (NFC-e)'}
               </Button>
               <Button type="button" variant="outline" className="w-full h-9 gap-1.5 text-sm" disabled={enviando} onClick={() => setNfeAberta(true)}>
-                {nota?.modelo === 'nfe' && !['cancelada', 'inutilizada'].includes(nota.status) ? 'Corrigir e enviar a NF-e de novo' : 'Emitir NF-e (cliente com CNPJ)'}
+                {nota?.modelo === 'nfe' && !['cancelada', 'inutilizada'].includes(nota.status) ? 'Corrigir e enviar a NF-e de novo' : 'Emitir NF-e (CPF ou CNPJ)'}
               </Button>
             </div>
           )}
