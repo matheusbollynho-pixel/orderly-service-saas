@@ -54,10 +54,10 @@ export const IAS: IaCatalogo[] = [
   },
   {
     id: 'fiscal', nome: 'Conferente fiscal', categoria: 'Financeiro',
-    oQueFaz: 'Na nota fiscal: sugere o NCM do item digitado à mão, confere se o NCM de cada produto combina com o nome dele (ex.: tanque com código de pneu) e explica em português quando a SEFAZ recusa uma nota. Nada muda sem você confirmar.',
+    oQueFaz: 'Na nota fiscal: sugere o NCM do item digitado à mão, confere se o NCM de cada produto combina com o nome dele (ex.: tanque com código de pneu) explica em português quando a SEFAZ recusa uma nota e sugere os códigos da nota de serviço (NFS-e) pela tabela oficial. Nada muda sem você confirmar.',
     desligada: 'O item à mão continua precisando de conferência (sugestão só pelos produtos parecidos da loja), o NCM dos produtos não é conferido pela IA e a recusa da SEFAZ só é explicada quando o código é conhecido. O check-up fiscal continua.',
-    onde: 'Nota fiscal · Estoque › Revisar NCM',
-    funcoes: ['fiscal-sugerir-itens', 'fiscal-conferente'],
+    onde: 'Nota fiscal · Estoque › Revisar NCM · Configurações › Nota de serviço',
+    funcoes: ['fiscal-sugerir-itens', 'fiscal-conferente', 'fiscal-sugerir-nfse'],
   },
   {
     id: 'produto', nome: 'Preencher produto com IA', categoria: 'Estoque e compras',

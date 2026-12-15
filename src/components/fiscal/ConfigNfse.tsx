@@ -1,9 +1,13 @@
 // Configurações › Nota fiscal › Nota de serviço (NFS-e). Serve para qualquer loja do plano fiscal:
 // "Ver o que a prefeitura pede" consulta, pelo município do CNPJ, qual provedor e quais códigos valem.
-// Os códigos são copiados de uma NFS-e que a loja já emitiu: o sistema não sugere nem chuta nenhum.
+// "Preencher com IA" (assistente) sugere código nacional, NBS e CNAE escolhendo SÓ nas tabelas oficiais (Anexo B e
+// VIII da NFS-e nacional) e nos CNAEs do próprio CNPJ. ISS e código no município não são sugeridos: vêm da prefeitura.
+// Cada código digitado é conferido na tabela oficial (mostra o texto oficial embaixo do campo).
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
-import { Loader2, Search } from 'lucide-react';
+import { Loader2, Search, Sparkles } from 'lucide-react';
 import { useStoreSettings, type StoreSettings } from '@/hooks/useStoreSettings';
 import { Button } from '@/components/ui/button';
 import { chamarFiscal } from '@/lib/fiscal';
@@ -32,6 +36,52 @@ const TRIBUTACAO = [
 const METODO: Record<string, string> = { normal: 'sistema da prefeitura', annfs: 'Emissor Nacional', alt: 'sistema da prefeitura (alternativo)' };
 const REGIME: Record<string, string> = { regimeNormal: 'regime normal', simplesNacional: 'Simples Nacional', simplesNacionalMEI: 'MEI', simplesNacionalExcessoSublimite: 'Simples (excesso de sublimite)' };
 
+type Sugestao = {
+  servico: { codigo: string; item_lc116: string; descricao: string } | null;
+  opcoes_servico: { codigo: string; item_lc116: string; descricao: string }[];
+  nbs: { codigo: string; descricao: string } | null; opcoes_nbs: { codigo: string; descricao: string }[];
+  cnae: { codigo: string; descricao: string } | null; cnaes_do_cnpj: { codigo: string; descricao: string; principal: boolean }[];
+  motivo: string; servicos_lancados: { descricao: string; vezes: number }[];
+};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const db = supabase as any;
+
+/** Chama o assistente (função fiscal-sugerir-nfse) e devolve o erro já em português. */
+async function sugerirNfse(): Promise<Sugestao> {
+  const { data, error } = await supabase.functions.invoke('fiscal-sugerir-nfse', { body: {} });
+  if (error) {
+    let msg = error.message;
+    try { const j = await (error as { context?: Response }).context?.json(); if (j?.error) msg = j.error; } catch { /* mantém */ }
+    throw new Error(msg);
+  }
+  if (data?.error) throw new Error(data.error);
+  return data as Sugestao;
+}
+
+/** Texto oficial do código nacional e da NBS digitados, e se a NBS vale para o item da LC 116. */
+function useConferenciaOficial(nacional: string, nbs: string, lc116: string) {
+  const cod = nacional.replace(/\D/g, '');
+  const n = nbs.trim();
+  const item = lc116.trim();
+  return useQuery({
+    queryKey: ['nfse-oficial', cod, n, item],
+    enabled: !!(cod || n),
+    staleTime: 10 * 60_000,
+    queryFn: async () => {
+      const [s, b, c] = await Promise.all([
+        cod.length === 6 ? db.from('nfse_servico_nacional').select('codigo, item_lc116, descricao').eq('codigo', cod).maybeSingle() : Promise.resolve({ data: null }),
+        n ? db.from('nfse_nbs').select('codigo, descricao').eq('codigo', n).maybeSingle() : Promise.resolve({ data: null }),
+        n && item ? db.from('nfse_correlacao').select('nbs').eq('item_lc116', item).eq('nbs', n).maybeSingle() : Promise.resolve({ data: null }),
+      ]);
+      return {
+        servico: s.data as { codigo: string; item_lc116: string; descricao: string } | null,
+        nbs: b.data as { codigo: string; descricao: string } | null,
+        nbsCombina: !!c.data,
+      };
+    },
+  });
+}
+
 const campo = 'w-full p-2 border border-white/20 rounded text-sm bg-black/30 text-neutral-200';
 const rotulo = 'text-xs text-neutral-400 font-medium';
 const num = (s: string) => (s.trim() === '' ? null : Number(s.replace(',', '.')));
@@ -49,6 +99,9 @@ export function ConfigNfse() {
   const [trib, setTrib] = useState('taxationInMunicipality');
   const [mun, setMun] = useState<Municipio | null>(null);
   const [consultando, setConsultando] = useState(false);
+  const [sug, setSug] = useState<Sugestao | null>(null);
+  const [iaRodando, setIaRodando] = useState(false);
+  const { data: oficial } = useConferenciaOficial(nacional, nbs, lc116);
 
   useEffect(() => {
     if (!settings) return;
@@ -66,10 +119,27 @@ export function ConfigNfse() {
     finally { setConsultando(false); }
   };
 
+  const preencherComIa = async () => {
+    setIaRodando(true);
+    try {
+      const s = await sugerirNfse();
+      setSug(s);
+      if (s.servico) { setNacional(s.servico.codigo); setLc116(s.servico.item_lc116); }
+      if (s.nbs) setNbs(s.nbs.codigo);
+      if (s.cnae) setCnae(s.cnae.codigo);
+      if (!s.servico) toast.error('O assistente não teve certeza do serviço: escolha à mão.');
+    } catch (e) { toast.error((e as Error).message); }
+    finally { setIaRodando(false); }
+  };
+  const usarServico = (o: { codigo: string; item_lc116: string }) => { setNacional(o.codigo); setLc116(o.item_lc116); };
+
   const pede = mun?.provedor?.pede ?? null;
   const erro = (() => {
     const a = num(iss);
     if (iss.trim() && (a == null || !(a >= 0 && a <= 10))) return 'Alíquota do ISS inválida (ex.: 5).';
+    if (nacional.replace(/\D/g, '').length === 6 && oficial && !oficial.servico) return 'Código de tributação nacional que não existe na lista oficial.';
+    if (oficial?.servico && lc116.trim() && oficial.servico.item_lc116 !== lc116.trim()) return `O código nacional ${oficial.servico.codigo} é do item ${oficial.servico.item_lc116} da LC 116, não ${lc116.trim()}.`;
+    if (nbs.trim() && oficial && !oficial.nbs) return 'NBS que não existe na tabela oficial.';
     if (!ativo) return null;
     if (!lc116.trim()) return 'Para ligar, preencha o item da LC 116 (está na NFS-e que a loja já emitiu).';
     if (a == null) return 'Para ligar, preencha a alíquota do ISS.';
@@ -95,7 +165,7 @@ export function ConfigNfse() {
     <div id="fiscal-nfse" className="scroll-mt-4 transition-shadow border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
       <div>
         <p className="text-sm font-semibold text-neutral-200">Nota de serviço (NFS-e)</p>
-        <p className="text-xs text-neutral-500">Mão de obra da OS. As peças continuam na NFC-e/NF-e. Copie os códigos de uma nota de serviço que a loja já emitiu (ou peça ao contador).</p>
+        <p className="text-xs text-neutral-500">Mão de obra da OS. As peças continuam na NFC-e/NF-e. Copie os códigos de uma nota de serviço que a loja já emitiu, ou use o assistente e confira.</p>
       </div>
 
       <Button type="button" variant="outline" className="w-full gap-1.5" disabled={consultando} onClick={consultar}>
@@ -117,6 +187,32 @@ export function ConfigNfse() {
         </div>
       )}
 
+      <div className="rounded border border-violet-500/30 bg-violet-500/5 p-2 space-y-1.5">
+        <p className="text-xs font-semibold text-violet-300">Assistente fiscal (IA)</p>
+        <p className="text-[11px] text-neutral-400">Olha os serviços que a loja lança nas OS e escolhe o código nacional, a NBS e o CNAE só nas tabelas oficiais. Não preenche o ISS nem o código no município (vêm da prefeitura). Confira com atenção.</p>
+        <Button type="button" variant="outline" className="w-full gap-1.5" disabled={iaRodando} onClick={preencherComIa}>
+          {iaRodando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+          {iaRodando ? 'Preenchendo…' : sug ? 'Preencher de novo' : 'Preencher com IA'}
+        </Button>
+        {sug && (
+          <div className="text-[11px] text-neutral-300 space-y-1">
+            {sug.motivo && <p className="text-neutral-400">{sug.motivo}</p>}
+            {sug.opcoes_servico.length > 0 && (
+              <p>Outros serviços possíveis: {sug.opcoes_servico.map((o) => (
+                <button key={o.codigo} type="button" onClick={() => usarServico(o)} className="mr-1 underline text-violet-300" title={o.descricao}>{o.codigo}</button>
+              ))}</p>
+            )}
+            {sug.opcoes_nbs.length > 0 && (
+              <p>Outras NBS possíveis: {sug.opcoes_nbs.map((o) => (
+                <button key={o.codigo} type="button" onClick={() => setNbs(o.codigo)} className="mr-1 underline text-violet-300" title={o.descricao}>{o.codigo}</button>
+              ))}</p>
+            )}
+            {!sug.cnae && sug.cnaes_do_cnpj.length > 0 && <p className="text-amber-400">Nenhum CNAE do CNPJ é de serviço desse tipo. Se a prefeitura pedir CNAE, confira com o contador.</p>}
+            {sug.servicos_lancados.length > 0 && <p className="text-neutral-500">Com base em: {sug.servicos_lancados.slice(0, 6).map((s) => `${s.descricao} (${s.vezes})`).join(', ')}</p>}
+          </div>
+        )}
+      </div>
+
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1">
           <label className={rotulo}>Item da LC 116{marca('lc116')}</label>
@@ -137,10 +233,13 @@ export function ConfigNfse() {
         <div className="space-y-1">
           <label className={rotulo}>NBS{marca('nbs')}</label>
           <input value={nbs} onChange={(e) => setNbs(e.target.value.slice(0, 20))} className={campo} />
+          {oficial?.nbs && <p className="text-[10px] text-neutral-500">{oficial.nbs.descricao}</p>}
+          {oficial?.nbs && lc116.trim() && !oficial.nbsCombina && <p className="text-[10px] text-amber-400">Esta NBS não está na tabela oficial do item {lc116.trim()}.</p>}
         </div>
         <div className="space-y-1">
           <label className={rotulo}>Tributação nacional{marca('nacional')}</label>
           <input value={nacional} onChange={(e) => setNacional(e.target.value.slice(0, 20))} className={campo} />
+          {oficial?.servico && <p className="text-[10px] text-neutral-500">{oficial.servico.descricao.slice(0, 160)}</p>}
         </div>
       </div>
       <div className="space-y-1">
