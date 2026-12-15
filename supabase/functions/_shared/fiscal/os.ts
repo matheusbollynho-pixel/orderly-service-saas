@@ -37,3 +37,26 @@ export function pecasDaOs(materiais: MaterialOs[], pagamentos: PagamentoOs[]) {
     temServico: linhas.some((x) => x.m.is_service),
   }
 }
+
+/**
+ * Serviços (mão de obra) da OS para a nota de SERVIÇO (NFS-e), com a parte do desconto que cabe a eles.
+ * Mesma divisão de pecasDaOs: o desconto da OS vai para peças e serviço pelo peso de cada um.
+ */
+export function servicosDaOs(materiais: MaterialOs[], pagamentos: PagamentoOs[]) {
+  const linhas = materiais.map((m) => ({ m, qtd: qtdDoTexto(m.quantidade), unit: Number(m.valor) || 0 }))
+    .filter((x) => x.qtd > 0 && x.unit > 0)
+  const total = r2(linhas.reduce((s, x) => s + x.qtd * x.unit, 0))
+  const servicos = linhas.filter((x) => !!x.m.is_service)
+  const brutoServicos = r2(servicos.reduce((s, x) => s + x.qtd * x.unit, 0))
+  const desconto = r2(pagamentos.reduce((s, p) => s + (Number(p.discount_amount) || 0), 0))
+  // Arredonda a parte das peças primeiro (como em pecasDaOs) e o serviço fica com o resto: as duas notas somam o desconto todo
+  const brutoPecas = r2(total - brutoServicos)
+  const descontoPecas = total > 0 ? Math.min(r2(desconto * (brutoPecas / total)), brutoPecas) : 0
+  const descontoServicos = Math.min(Math.max(r2(desconto - descontoPecas), 0), brutoServicos)
+  return {
+    linhas: servicos.map((x) => ({ descricao: String(x.m.descricao ?? '').trim() || 'SERVIÇO', quantidade: x.qtd, valorUnitario: x.unit })),
+    brutoServicos,
+    descontoServicos,
+    valor: r2(brutoServicos - descontoServicos),
+  }
+}

@@ -149,7 +149,7 @@ export default function NotasFiscaisPage({ onAbrirVenda, filtroInicial }: { onAb
   const cancelar = async (n: NotaFiscal) => {
     const motivo = await pedirTexto({
       titulo: `Cancelar a nota nº ${n.numero ?? ''}?`,
-      descricao: n.modelo === 'nfe' ? 'A SEFAZ aceita cancelar NF-e até 24 horas depois de autorizada. Passou disso e o cliente devolveu? Use o botão Devolução. Escreva o motivo (mínimo 15 letras).' : 'A SEFAZ só aceita cancelar NFC-e até 30 minutos depois de autorizada. Passou disso e o cliente devolveu? Use o botão Devolução. Escreva o motivo (mínimo 15 letras).',
+      descricao: n.modelo === 'nfse' ? 'O prazo para cancelar nota de serviço depende da prefeitura. Se ela recusar, o motivo aparece na nota. Escreva o motivo (mínimo 15 letras).' : n.modelo === 'nfe' ? 'A SEFAZ aceita cancelar NF-e até 24 horas depois de autorizada. Passou disso e o cliente devolveu? Use o botão Devolução. Escreva o motivo (mínimo 15 letras).' : 'A SEFAZ só aceita cancelar NFC-e até 30 minutos depois de autorizada. Passou disso e o cliente devolveu? Use o botão Devolução. Escreva o motivo (mínimo 15 letras).',
       rotulo: 'Motivo do cancelamento', obrigatorio: true, multilinha: true, verbo: 'Cancelar nota',
     });
     if (!motivo) return;

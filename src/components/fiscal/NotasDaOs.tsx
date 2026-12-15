@@ -1,0 +1,187 @@
+// Notas da OS: peças (NFC-e/NF-e, em NotaFiscalVenda) e mão de obra (NFS-e), com um botão que emite as duas.
+// A NFS-e só aparece se a loja ligou a nota de serviço em Configurações › Nota fiscal.
+import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { FileText, Loader2, MessageCircle, ReceiptText, RefreshCw, Wrench } from 'lucide-react';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { fmtCpf } from '@/lib/precoCliente';
+import { docDaNota } from '@/lib/documento';
+import { STATUS_NOTA, ErroConferirFiscal, chamarFiscal, emAndamento, urlPdf, abrirPdf, enviarNotaWhatsApp, type NotaFiscal } from '@/lib/fiscal';
+import { NotaFiscalVenda, useNotaDaVenda } from './NotaFiscalVenda';
+import { EntenderErroNota } from './ConferenteFiscal';
+
+const brl = (v: number | null) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const qtd = (t: unknown) => Number(String(t ?? '').trim().replace(',', '.').match(/^-?(?:\d+(?:\.\d*)?|\.\d+)/)?.[0] ?? 0);
+const MORTA = ['rejeitada', 'erro', 'cancelada', 'denegada', 'inutilizada'];
+const podeEmitir = (n: NotaFiscal | null | undefined) => !n || MORTA.includes(n.status);
+
+type MaterialOs = { quantidade?: string | number | null; valor?: number | string | null; is_service?: boolean | null };
+type Props = {
+  orderId: string; materials: MaterialOs[];
+  clientCpf?: string | null; clientPhone?: string | null; clientId?: string | null; clientNome?: string | null;
+};
+
+export function NotasDaOs(props: Props) {
+  const { orderId, materials, clientCpf } = props;
+  const { settings } = useStoreSettings();
+  const s = settings as { fiscal_ativo?: boolean; fiscal_nfse_ativo?: boolean } | null;
+  const ativo = !!s?.fiscal_ativo;
+  const nfse = ativo && !!s?.fiscal_nfse_ativo;
+  const comValor = (m: MaterialOs) => qtd(m.quantidade) > 0 && (Number(m.valor) || 0) > 0;
+  const temPecas = materials.some((m) => !m.is_service && comValor(m));
+  const temServico = materials.some((m) => !!m.is_service && comValor(m));
+  const { data: notaPecas } = useNotaDaVenda(orderId, nfse && temPecas, 'order_id', 'produto');
+  const { data: notaServ } = useNotaDaVenda(orderId, nfse && temServico, 'order_id', 'servico');
+  const qc = useQueryClient();
+  const [emitindo, setEmitindo] = useState(false);
+
+  if (!ativo) return null;
+  // Loja sem NFS-e: como sempre foi (só a nota das peças)
+  if (!nfse) return <NotaFiscalVenda orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} clientId={props.clientId} clientNome={props.clientNome} />;
+
+  const duas = temPecas && temServico && podeEmitir(notaPecas) && podeEmitir(notaServ);
+  const emitirDuas = async () => {
+    const d = String(clientCpf ?? '').replace(/\D/g, '');
+    const cpf = d.length === 11 || d.length === 14 ? d : null;
+    setEmitindo(true);
+    const msgs: string[] = [];
+    let falhou = false;
+    // Uma não depende da outra: se a das peças parar (ex.: conferir item à mão), a de serviço sai mesmo assim
+    for (const [acao, nome] of [['emitir_nfce', 'Peças'], ['emitir_nfse', 'Serviço']] as const) {
+      try {
+        const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao, order_id: orderId, cpf });
+        msgs.push(`${nome}: ${r.status === 'autorizada' ? 'autorizada' : r.status === 'rejeitada' ? `rejeitada (${r.motivo ?? 'veja abaixo'})` : 'enviada, aguardando'}`);
+        if (r.status === 'rejeitada') falhou = true;
+      } catch (e) {
+        falhou = true;
+        msgs.push(`${nome}: ${e instanceof ErroConferirFiscal ? 'confira os itens na janela que abriu' : (e as Error).message}`);
+      }
+    }
+    setEmitindo(false);
+    qc.invalidateQueries({ queryKey: ['nota-venda', orderId] });
+    qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
+    (falhou ? toast.error : toast.success)(msgs.join(' · '), { duration: 8000 });
+  };
+
+  return (
+    <div className="space-y-2">
+      {duas && (
+        <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={emitindo} onClick={emitirDuas}>
+          {emitindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
+          Emitir as 2 notas (peças + serviço)
+        </Button>
+      )}
+      {temPecas && <NotaFiscalVenda orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} clientId={props.clientId} clientNome={props.clientNome} />}
+      {temServico && <NotaServicoOs orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} />}
+    </div>
+  );
+}
+
+/** Bloco da NFS-e (mão de obra) da OS: emitir, status, PDF/WhatsApp, consultar. */
+function NotaServicoOs({ orderId, clientCpf, clientPhone }: { orderId: string; clientCpf?: string | null; clientPhone?: string | null }) {
+  const { settings } = useStoreSettings();
+  const teste = (settings as { fiscal_ambiente?: string } | null)?.fiscal_ambiente !== 'producao';
+  const qc = useQueryClient();
+  const { data: nota, isLoading } = useNotaDaVenda(orderId, true, 'order_id', 'servico');
+  const [cpf, setCpf] = useState(clientCpf ?? '');
+  const [enviando, setEnviando] = useState(false);
+  useEffect(() => { setCpf(clientCpf ?? ''); }, [clientCpf]);
+
+  const recarregar = () => {
+    qc.invalidateQueries({ queryKey: ['nota-venda', orderId] });
+    qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
+  };
+  const emitir = async () => {
+    const d = cpf.replace(/\D/g, '');
+    if (d && d.length !== 11 && d.length !== 14) { toast.error('CPF/CNPJ incompleto. Corrija ou deixe em branco.'); return; }
+    setEnviando(true);
+    try {
+      const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao: 'emitir_nfse', order_id: orderId, cpf: d || null });
+      if (r.status === 'autorizada') toast.success('Nota de serviço autorizada!');
+      else if (r.status === 'rejeitada') toast.error(`Nota de serviço rejeitada: ${r.motivo ?? 'veja o motivo abaixo'}`);
+      else toast.success('Nota de serviço enviada. Aguardando a prefeitura...');
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setEnviando(false);
+      recarregar();
+    }
+  };
+  const consultar = async () => {
+    if (!nota) return;
+    setEnviando(true);
+    try { await chamarFiscal({ acao: 'atualizar', nota_id: nota.id }); } catch (e) { toast.error((e as Error).message); }
+    finally { setEnviando(false); recarregar(); }
+  };
+  const pdf = nota ? urlPdf(nota) : null;
+  const whatsapp = async () => {
+    if (!pdf || !nota) return;
+    const como = await enviarNotaWhatsApp({
+      pdf, telefone: clientPhone,
+      texto: `${settings?.company_name ?? ''}\nSua nota fiscal de serviço nº ${nota.numero ?? ''} (${brl(nota.valor)}).`,
+      nomeArquivo: `NFS-e-${nota.numero ?? 'nota'}.pdf`,
+    });
+    if (como === 'arquivo') toast.success('Nota enviada no WhatsApp do cliente.');
+  };
+  const st = nota ? STATUS_NOTA[nota.status] ?? { nome: nota.status, cor: '' } : null;
+
+  return (
+    <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Nota de serviço (NFS-e)</p>
+          <p className="text-[11px] text-muted-foreground">Só a mão de obra. As peças vão na nota acima.</p>
+        </div>
+        {teste && <span className="text-[10px] font-medium text-amber-600">teste · sem valor fiscal</span>}
+      </div>
+      {isLoading ? <p className="text-xs text-muted-foreground">Carregando…</p> : (
+        <>
+          {nota && st && (
+            <div className="text-sm">
+              <span className={`font-semibold ${st.cor}`}>{st.nome}</span>
+              {nota.numero ? <span className="text-muted-foreground"> · NFS-e nº {nota.numero}</span> : null}
+              {nota.valor ? <span className="text-muted-foreground"> · {brl(nota.valor)}</span> : null}
+              {docDaNota(nota.cpf_cnpj_cliente) ? <span className="text-muted-foreground"> · {fmtCpf(docDaNota(nota.cpf_cnpj_cliente))}</span> : null}
+              {(nota.status !== 'autorizada' || nota.motivo) && (nota.motivo || nota.cancel_motivo) && (
+                <p className={`mt-1 rounded-md px-2 py-1 text-[11px] ${nota.status === 'cancelada' ? 'bg-muted text-muted-foreground' : nota.status === 'autorizada' ? 'bg-amber-500/10 text-amber-600' : 'bg-red-500/10 text-red-500'}`}>
+                  {nota.status === 'cancelada' ? `Cancelada: ${nota.cancel_motivo ?? ''}` : nota.motivo}
+                </p>
+              )}
+              {['rejeitada', 'denegada', 'erro'].includes(nota.status) && nota.motivo && (
+                <div className="mt-1"><EntenderErroNota key={`${nota.id}-${nota.motivo}`} notaId={nota.id} /></div>
+              )}
+            </div>
+          )}
+          {nota?.status === 'autorizada' && pdf && (
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" className="flex-1 h-9 gap-1.5 text-sm" onClick={() => abrirPdf(pdf)}>
+                <FileText className="h-4 w-4" /> Ver / imprimir
+              </Button>
+              <Button type="button" variant="outline" onClick={whatsapp}
+                className="flex-1 h-9 gap-1.5 text-sm text-green-600 border-green-300 hover:bg-green-50 dark:text-green-400 dark:border-green-700 dark:hover:bg-green-950/30">
+                <MessageCircle className="h-4 w-4" /> WhatsApp
+              </Button>
+            </div>
+          )}
+          {nota && emAndamento(nota.status) && (
+            <Button type="button" variant="outline" className="w-full h-9 gap-1.5 text-sm" disabled={enviando} onClick={consultar}>
+              <RefreshCw className={`h-4 w-4 ${enviando ? 'animate-spin' : ''}`} /> Consultar na prefeitura
+            </Button>
+          )}
+          {podeEmitir(nota) && (
+            <div className="space-y-1.5">
+              <Input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF/CNPJ do cliente (opcional)" className="h-9 text-sm" inputMode="numeric" />
+              <Button type="button" variant="outline" className="w-full h-9 gap-1.5 text-sm" disabled={enviando} onClick={emitir}>
+                {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wrench className="h-4 w-4" />}
+                {nota && !['cancelada', 'inutilizada'].includes(nota.status) ? 'Corrigir e enviar de novo' : 'Emitir nota de serviço (NFS-e)'}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

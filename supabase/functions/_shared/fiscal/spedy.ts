@@ -403,6 +403,86 @@ export function montarNfe(v: VendaNfe, pad: PadroesFiscais) {
   }
 }
 
+// --------------------------------------------------------------- NFS-e (nota de serviço / mão de obra)
+
+/** Códigos fiscais do serviço da loja. Vêm de uma NFS-e que a loja já emitiu (nada é chutado). */
+export interface ConfigNfse {
+  /** Item da lista de serviços da LC 116, ex.: "14.01" */
+  itemLc116: string | null
+  /** Código do serviço na prefeitura */
+  codigoMunicipal: string | null
+  cnae: string | null
+  nbs: string | null
+  /** Código de tributação nacional (só no Emissor Nacional) */
+  codigoNacional: string | null
+  /** Alíquota do ISS em %, ex.: 5 */
+  aliquotaIss: number | null
+  /** taxationInMunicipality, exemption, immune... (padrão: tributado no município) */
+  tributacao: string | null
+}
+export interface ServicoNfse {
+  idIntegracao: string
+  linhas: { descricao: string; quantidade: number; valorUnitario: number }[]
+  desconto: number
+  tomador?: { documento: string | null; nome: string | null; email?: string | null } | null
+  /** Vai no fim da discriminação, ex.: "Veículo: CG 160 placa ABC1D23" */
+  observacao?: string | null
+}
+
+const brl = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const TRIBUTACOES = ['taxationInMunicipality', 'taxationOutsideMunicipality', 'exemption', 'immune', 'suspendedByCourt', 'suspendedByAdministrativeProcedure', 'exportation', 'nonIncidence']
+
+/** O que falta configurar para emitir NFS-e (lista vazia = pronto). */
+export function faltaConfigNfse(c: ConfigNfse): string[] {
+  const f: string[] = []
+  if (!String(c.itemLc116 ?? '').trim()) f.push('item da lista de serviços (LC 116)')
+  if (!(Number(c.aliquotaIss) >= 0) || c.aliquotaIss == null) f.push('alíquota do ISS')
+  return f
+}
+
+/** Monta o corpo do POST /v1/service-invoices. Valor dos serviços cheio + desconto incondicionado destacado na nota;
+ *  o ISS é sobre o valor com desconto (o que o cliente pagou). */
+export function montarNfse(s: ServicoNfse, c: ConfigNfse) {
+  const linhas = s.linhas.filter((l) => l.quantidade > 0 && l.valorUnitario > 0)
+  if (!linhas.length) throw new Error('A OS não tem serviço com valor.')
+  const falta = faltaConfigNfse(c)
+  if (falta.length) throw new Error(`Configure a nota de serviço (Configurações › Nota fiscal): ${falta.join(', ')}.`)
+  const bruto = r2(linhas.reduce((t, l) => t + l.quantidade * l.valorUnitario, 0))
+  const desconto = Math.min(Math.max(r2(s.desconto || 0), 0), bruto)
+  const valor = r2(bruto - desconto)
+  if (!(valor > 0)) throw new Error('O serviço ficou sem valor depois do desconto: não sai NFS-e.')
+  const texto = [
+    ...linhas.map((l) => `${l.quantidade !== 1 ? `${String(l.quantidade).replace('.', ',')} x ` : ''}${l.descricao.replace(/\s+/g, ' ').trim()} - R$ ${brl(r2(l.quantidade * l.valorUnitario))}`),
+    ...(desconto > 0 ? [`Desconto: R$ ${brl(desconto)}`] : []),
+    ...(s.observacao ? [s.observacao.trim()] : []),
+  ].join('\n').slice(0, 2000)
+  const aliq = Number(c.aliquotaIss) || 0
+  const doc = String(s.tomador?.documento ?? '').replace(/\D/g, '')
+  const docOk = (doc.length === 11 || doc.length === 14) && !/^(\d)\1+$/.test(doc)
+  const nome = String(s.tomador?.nome ?? '').trim()
+  const email = String(s.tomador?.email ?? '').trim()
+  const trib = TRIBUTACOES.includes(String(c.tributacao)) ? String(c.tributacao) : 'taxationInMunicipality'
+  const so = (v: string | null) => String(v ?? '').trim() || undefined
+  return {
+    integrationId: s.idIntegracao,
+    description: texto,
+    sendEmailToCustomer: false,
+    federalServiceCode: so(c.itemLc116),
+    ...(so(c.codigoMunicipal) ? { cityServiceCode: so(c.codigoMunicipal) } : {}),
+    ...(so(c.cnae) ? { cnaeCode: so(c.cnae) } : {}),
+    ...(so(c.nbs) ? { nbsCode: so(c.nbs) } : {}),
+    ...(so(c.codigoNacional) ? { nationalTaxationCode: so(c.codigoNacional) } : {}),
+    taxationType: trib,
+    ...(docOk ? { receiver: { federalTaxNumber: doc, ...(nome ? { name: nome.slice(0, 115) } : {}), ...(/^\S+@\S+\.\S+$/.test(email) ? { email } : {}) } } : {}),
+    total: {
+      invoiceAmount: bruto,
+      ...(desconto > 0 ? { discountUnconditionedAmount: desconto } : {}),
+      issBaseTax: valor, issRate: aliq, issAmount: r2(valor * aliq / 100),
+      netAmount: valor,
+    },
+  }
+}
+
 // --------------------------------------------------------------- chamadas
 
 /** Erro da Spedy em português legível (ela devolve lista [{message, path}] ou {message}/{errors}). */
@@ -462,7 +542,8 @@ function lerNota(d: Record<string, unknown>): RetornoNota {
     idFornecedor: String(d.id),
     status,
     numero: Number(d.number) > 0 ? Number(d.number) : null,
-    serie: d.series != null ? String(d.series) : null,
+    // NFS-e não tem "series": a série é a do RPS/DPS
+    serie: d.series != null ? String(d.series) : (d.rps as { series?: unknown } | null)?.series != null ? String((d.rps as { series: unknown }).series) : null,
     chave: (d.accessKey as string) || null,
     protocolo: auth.protocol || null,
     autorizadaEm: status === 'autorizada' ? dataBrasilia(auth.date) : null,
@@ -554,8 +635,41 @@ export const spedy = {
   /** Carta de correção (CC-e): texto de 15 a 1000 letras; não corrige valor, imposto, item nem emitente/destinatário */
   corrigirNfe: async (amb: Ambiente, chave: string, id: string, texto: string) =>
     chamar(amb, chave, 'POST', `/product-invoices/${id}/corrections`, { letter: texto }), // a doc diz 'description', a API exige 'letter' (testado 26/11)
+  /** Município, regime e CNAEs do CNPJ emitente cadastrados na Spedy (para saber qual provedor de NFS-e vale) */
+  empresaNfse: async (amb: Ambiente, chave: string, empresaId: string) => {
+    const e = await chamar(amb, chave, 'GET', `/companies/${empresaId}`)
+    const cidade = ((e.address as { city?: { code?: string; name?: string; state?: string } })?.city) ?? {}
+    const atividades = (Array.isArray(e.economicActivities) ? e.economicActivities : []) as { code?: string; type?: string }[]
+    return {
+      cidadeIbge: String(cidade.code ?? '').replace(/\D/g, ''), cidade: cidade.name ?? null, uf: cidade.state ?? null,
+      regime: (e.taxRegime as string) ?? null,
+      cnaes: atividades.filter((a) => a.code).map((a) => ({ codigo: String(a.code), principal: a.type === 'main' })),
+    }
+  },
+  /** Como a NFS-e está configurada na Spedy. Só o que é seguro mostrar: nada de usuário/senha do provedor. */
+  configNfseEmpresa: async (amb: Ambiente, chave: string, empresaId: string) => {
+    const s = await chamar(amb, chave, 'GET', `/companies/${empresaId}/settings`)
+    const n = (s.serviceInvoice ?? {}) as { series?: string; issueType?: string; nextNumber?: number; environmentType?: string; userName?: string; password?: string }
+    return {
+      metodo: n.issueType ?? null, serie: n.series ?? null, proximoNumero: n.nextNumber ?? null, ambiente: n.environmentType ?? null,
+      temCredencial: !!(n.userName || n.password),
+    }
+  },
+  /** O que a prefeitura exige (consulta pública da Spedy, sem chave): provedores, códigos usados e um exemplo autorizado */
+  municipioNfse: async (amb: Ambiente, ibge: string) => {
+    const r = await fetch(`${baseUrl(amb)}/service-invoices/cities/${ibge}/settings`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) })
+    if (r.status === 404) return null
+    if (!r.ok) throw new Error(`Não consegui consultar o município na Spedy (${r.status}).`)
+    return await r.json() as Record<string, unknown>
+  },
+  emitirNfse: async (amb: Ambiente, chave: string, corpo: unknown) => lerNota(await chamar(amb, chave, 'POST', '/service-invoices', corpo)),
+  consultarNfse: async (amb: Ambiente, chave: string, id: string) => lerNota(await chamar(amb, chave, 'GET', `/service-invoices/${id}`)),
+  cancelarNfse: async (amb: Ambiente, chave: string, id: string, motivo: string) => {
+    await chamar(amb, chave, 'DELETE', `/service-invoices/${id}`, { reason: motivo })
+  },
   /** Link público do XML (não precisa de chave) */
-  urlXml: (amb: Ambiente, modelo: 'nfce' | 'nfe', id: string) => `${baseUrl(amb)}/${modelo === 'nfe' ? 'product-invoices' : 'consumer-invoices'}/${id}/xml`,
+  urlXml: (amb: Ambiente, modelo: 'nfce' | 'nfe' | 'nfse', id: string) =>
+    `${baseUrl(amb)}/${modelo === 'nfe' ? 'product-invoices' : modelo === 'nfse' ? 'service-invoices' : 'consumer-invoices'}/${id}/xml`,
   urlPdfNfce: (amb: Ambiente, id: string) => `${baseUrl(amb)}/consumer-invoices/${id}/pdf`,
   urlXmlNfce: (amb: Ambiente, id: string) => `${baseUrl(amb)}/consumer-invoices/${id}/xml`,
 }

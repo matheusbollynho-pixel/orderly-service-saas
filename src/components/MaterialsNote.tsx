@@ -125,7 +125,8 @@ export function MaterialsNote({
 
   const looksLikeService = (text: string) => {
     const normalized = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-    return /servi[cs]/.test(normalized); // serviço, servico, serviso, serviços...
+    // serviço, servico, serviso, serviços... e mão de obra / mao de obra (o acento já saiu no normalize)
+    return /servi[cs]/.test(normalized) || /\bmao\s*de\s*obra\b/.test(normalized);
   };
 
   const handleDescricaoChange = (value: string) => {

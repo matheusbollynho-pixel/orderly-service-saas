@@ -9,10 +9,10 @@
 // A loja é sempre a do usuário logado; módulo fiscal precisa estar ligado na loja.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { strToU8, zipSync } from 'https://esm.sh/fflate@0.8.2'
-import { pecasDaOs, qtdDoTexto } from '../_shared/fiscal/os.ts'
+import { pecasDaOs, qtdDoTexto, servicosDaOs } from '../_shared/fiscal/os.ts'
 import { liquidoPorUnidade, montarNotaFiado, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
 import { checkupFiscal } from '../_shared/fiscal/conferente.ts'
-import { agoraBrasilia, autorizadosXml, itemComSt, montarNfce, montarNfe, spedy, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
+import { agoraBrasilia, autorizadosXml, itemComSt, montarNfce, montarNfe, montarNfse, spedy, type ConfigNfse, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
 import { lerXmlNota, montarDevolucao, somarDevolvidos, type NotaLida } from '../_shared/fiscal/devolucao.ts'
 
 const URL = Deno.env.get('SUPABASE_URL')!
@@ -174,11 +174,27 @@ Deno.serve(async (req) => {
       }
       return itens
     }
-    const formasDaVenda = (venda: { payment_methods: unknown; payment_method: string | null }) =>
+    // NFS-e autorizada pelo sistema preenche o nº na OS (o relatório "Notas de serviço" já mostra como emitida);
+    // cancelada, tira de novo (só se foi o sistema que marcou aquele número)
+    const NFSE_POR = 'Sistema (NFS-e)'
+    const marcarNfseNaOs = async (notaId: string) => {
+      const { data: n } = await admin.from('notas_fiscais').select('modelo, order_id, status, numero').eq('id', notaId).single()
+      if (n?.modelo !== 'nfse' || !n.order_id || !n.numero) return
+      if (n.status === 'autorizada') {
+        await admin.from('service_orders').update({ nfse_numero: String(n.numero), nfse_emitida_em: new Date().toISOString(), nfse_por: NFSE_POR })
+          .eq('id', n.order_id).eq('store_id', loja).is('nfse_numero', null)
+      } else if (n.status === 'cancelada') {
+        await admin.from('service_orders').update({ nfse_numero: null, nfse_emitida_em: null, nfse_por: null })
+          .eq('id', n.order_id).eq('store_id', loja).eq('nfse_numero', String(n.numero)).eq('nfse_por', NFSE_POR)
+      }
+    }
+    const formasDaVenda = (venda:{ payment_methods: unknown; payment_method: string | null }) =>
       Array.isArray(venda.payment_methods) && venda.payment_methods.length
         ? (venda.payment_methods as { method: string; amount: number }[]).map((x) => ({ forma: x.method, valor: Number(x.amount) || 0 }))
         : [{ forma: venda.payment_method ?? 'dinheiro', valor: 0 }]
     const MORTAS = ['rejeitada', 'denegada', 'cancelada', 'erro', 'inutilizada']
+    // Nota de mercadoria (peças). A NFS-e (mão de obra) da mesma OS é outra nota e não trava estas.
+    const DE_PRODUTO = ['nfce', 'nfe']
     // NF-e recusada é reenviada com o MESMO id (a Spedy mantém número e chave: não pula número). Não serve quando a
     // recusa é do próprio número/chave: 204/539 = duplicidade (o número já é de outra nota, ex.: emitida por outro
     // sistema) e 502 = chave não bate (série/número mudou na Spedy). Aí reenviar igual repete o erro: vai nota nova.
@@ -318,7 +334,7 @@ Deno.serve(async (req) => {
       // Já tem nota viva desta venda/OS?
       const { data: anteriores } = await admin.from('notas_fiscais').select('id, status, modelo')
         .eq(fonte.coluna, fonte.id).order('created_at', { ascending: false })
-      const viva = (anteriores ?? []).find((n) => !MORTAS.includes(n.status))
+      const viva = (anteriores ?? []).find((n) => DE_PRODUTO.includes(n.modelo) && !MORTAS.includes(n.status))
       if (viva) return erro(viva.status === 'autorizada' ? `Esta ${fonte.nome} já tem ${viva.modelo === 'nfe' ? 'NF-e' : 'nota'} autorizada.` : `Esta ${fonte.nome} já tem nota em processamento.`)
       // Tentativa que deu ERRO no envio (Spedy pode ou não ter recebido): reenvia com o MESMO id, sem risco de nota duplicada.
       // Nota REJEITADA pela SEFAZ não é reaproveitada: a Spedy mantém o horário antigo e a SEFAZ recusa NFC-e atrasada (704).
@@ -387,7 +403,7 @@ Deno.serve(async (req) => {
       let online = false
       if ((fiado.origin_type === 'balcao' || fiado.origin_type === 'os') && fiado.origin_id) {
         // Fiado antigo cuja venda/OS já teve nota normal: não declara de novo
-        const { data: jaTem } = await admin.from('notas_fiscais').select('id, status')
+        const { data: jaTem } = await admin.from('notas_fiscais').select('id, status').in('modelo', DE_PRODUTO)
           .eq(fiado.origin_type === 'os' ? 'order_id' : 'balcao_order_id', fiado.origin_id)
         if ((jaTem ?? []).some((n) => !MORTAS.includes(n.status))) {
           return semNota(`Esta ${fiado.origin_type === 'os' ? 'OS' : 'venda'} já tem nota fiscal emitida: os pagamentos do fiado não geram outra.`)
@@ -586,7 +602,7 @@ Deno.serve(async (req) => {
         fonte = f
         const { data: anteriores } = await admin.from('notas_fiscais').select('id, status, modelo, motivo')
           .eq(f.coluna, f.id).order('created_at', { ascending: false })
-        const viva = (anteriores ?? []).find((n) => !MORTAS.includes(n.status))
+        const viva = (anteriores ?? []).find((n) => DE_PRODUTO.includes(n.modelo) && !MORTAS.includes(n.status))
         if (viva) return erro(viva.modelo === 'nfce' ? `Esta ${f.nome} já tem NFC-e (cupom). Cancele o cupom antes de emitir a NF-e.` : `Esta ${f.nome} já tem NF-e.`)
         // NF-e rejeitada pode ser corrigida com o MESMO id (a SEFAZ aceita NF-e com data de até 30 dias): não pula número
         // (só a tentativa mais recente: se ela não serve, vai nota nova em vez de ressuscitar uma mais antiga)
@@ -643,6 +659,117 @@ Deno.serve(async (req) => {
       try {
         const r = await spedy.emitirNfe(amb, chave, corpo)
         await salvarRetorno(notaId!, r)
+        return resp({ nota_id: notaId, ...r })
+      } catch (e) {
+        await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message).slice(0, 500) }).eq('id', notaId)
+        return erro((e as Error).message, 502)
+      }
+    }
+
+    // ---------------------------------------------------------------- NFS-e (nota de SERVIÇO) da OS: só a mão de obra
+    // { acao:'emitir_nfse', order_id, cpf? }. As peças vão na NFC-e/NF-e; as duas notas dividem o desconto da OS.
+    // Códigos do serviço (LC 116, municipal, CNAE, NBS, ISS) vêm da configuração da loja: copiados de uma NFS-e já emitida.
+    // { acao:'nfse_municipio' }: o que a prefeitura da loja exige para NFS-e (provedor, códigos usados) e como a NFS-e
+    // está configurada na Spedy para o CNPJ. Serve para qualquer loja: nada aqui é fixo de uma cidade.
+    if (p.acao === 'nfse_municipio') {
+      const { data: emissores } = await admin.from('fiscal_emissores').select('id, papel, fornecedor_empresa_id')
+        .eq('store_id', loja).eq('ambiente', amb).eq('ativo', true).in('papel', ['servicos', 'vendas'])
+      const emissor = (emissores ?? []).find((e) => e.papel === 'servicos') ?? (emissores ?? []).find((e) => e.papel === 'vendas')
+      if (!emissor) return erro('Nenhum CNPJ configurado para emitir nota nesta loja.')
+      const chave = await chaveDoEmissor(emissor.id)
+      const empresa = await spedy.empresaNfse(amb, chave, emissor.fornecedor_empresa_id)
+      if (empresa.cidadeIbge.length !== 7) return erro('O cadastro do CNPJ na Spedy está sem o código IBGE da cidade. Fale com o suporte.')
+      const [municipio, config] = await Promise.all([
+        spedy.municipioNfse(amb, empresa.cidadeIbge),
+        spedy.configNfseEmpresa(amb, chave, emissor.fornecedor_empresa_id).catch(() => null),
+      ])
+      const regime = empresa.regime ?? (cfg.fiscal_regime === 'normal' ? 'regimeNormal' : 'simplesNacional')
+      type Provedor = { name?: string; issueType?: string; taxRegimes?: string[]; options?: Record<string, unknown> }
+      const provs = (municipio?.providers ?? []) as Provedor[]
+      const prov = provs.find((x) => (x.taxRegimes ?? []).includes(regime)) ?? null
+      const o = prov?.options ?? {}
+      return resp({
+        cidade: empresa.cidade, uf: empresa.uf, ibge: empresa.cidadeIbge, regime, integrado: !!municipio,
+        cnaes_da_empresa: empresa.cnaes,
+        provedor: prov ? {
+          nome: prov.name ?? null, metodo: prov.issueType ?? null,
+          pede: { lc116: !!o.federalServiceCode, municipal: !!o.cityServiceCode, cnae: !!o.cnaeCode, nbs: !!o.nbsCode, nacional: !!o.nationalTaxationCode },
+        } : null,
+        // Como está na Spedy (método de emissão, série e próximo número da DPS/RPS). Sem credenciais.
+        spedy: config,
+        metodo_certo: !prov || !config?.metodo || config.metodo === prov.issueType,
+      })
+    }
+
+    if (p.acao === 'emitir_nfse') {
+      const { data: podeVender } = await comoUsuario.rpc('pode_acao', { acao: 'balcao' })
+      if (podeVender !== true) return erro('Sem permissão de Balcão para emitir nota.', 403)
+      if (!p.order_id) return erro('Informe a OS.')
+      const { data: cn, error: cnErr } = await admin.from('store_settings')
+        .select('fiscal_nfse_ativo, fiscal_nfse_item_lc116, fiscal_nfse_cod_municipal, fiscal_nfse_cnae, fiscal_nfse_nbs, fiscal_nfse_cod_nacional, fiscal_nfse_aliquota_iss, fiscal_nfse_tributacao')
+        .eq('id', loja).single()
+      if (cnErr || !cn?.fiscal_nfse_ativo) return erro('A nota de serviço (NFS-e) não está ligada nesta loja.', 403)
+      const confNfse: ConfigNfse = {
+        itemLc116: cn.fiscal_nfse_item_lc116, codigoMunicipal: cn.fiscal_nfse_cod_municipal, cnae: cn.fiscal_nfse_cnae,
+        nbs: cn.fiscal_nfse_nbs, codigoNacional: cn.fiscal_nfse_cod_nacional,
+        aliquotaIss: cn.fiscal_nfse_aliquota_iss != null ? Number(cn.fiscal_nfse_aliquota_iss) : null, tributacao: cn.fiscal_nfse_tributacao,
+      }
+      // CNPJ de serviços, se a loja tiver um à parte; senão o mesmo das vendas
+      const { data: emissores } = await admin.from('fiscal_emissores').select('id, papel')
+        .eq('store_id', loja).eq('ambiente', amb).eq('ativo', true).in('papel', ['servicos', 'vendas'])
+      const emissor = (emissores ?? []).find((e) => e.papel === 'servicos') ?? (emissores ?? []).find((e) => e.papel === 'vendas')
+      if (!emissor) return erro('Nenhum CNPJ configurado para emitir nota nesta loja.')
+
+      const { data: os } = await admin.from('service_orders')
+        .select('id, status, client_cpf, client_name, equipment, nfse_numero, nfse_por, materials(descricao, quantidade, valor, is_service, product_id), payments(method, amount, discount_amount)')
+        .eq('id', String(p.order_id)).eq('store_id', loja).maybeSingle()
+      if (!os) return erro('OS não encontrada.')
+      if (!['concluida', 'concluida_entregue'].includes(os.status)) return erro('Só dá para emitir nota de OS pronta ou entregue.')
+      if (await foiProFiado('os', os.id)) return erro('Esta OS foi para o fiado: a nota de serviço do fiado ainda não sai pelo sistema.')
+      const sv = servicosDaOs(os.materials ?? [], os.payments ?? [])
+      if (!sv.linhas.length) return erro('Esta OS não tem serviço (mão de obra) com valor: não sai NFS-e.')
+
+      const { data: anteriores } = await admin.from('notas_fiscais').select('id, status')
+        .eq('order_id', os.id).eq('modelo', 'nfse').order('created_at', { ascending: false })
+      const viva = (anteriores ?? []).find((n) => !MORTAS.includes(n.status))
+      if (viva) return erro(viva.status === 'autorizada' ? 'Esta OS já tem NFS-e autorizada.' : 'Esta OS já tem NFS-e em processamento.')
+      // NFS-e marcada à mão (Relatórios › Notas de serviço): não emite outra por cima
+      if (os.nfse_numero && !(anteriores ?? []).length) {
+        return erro(`Esta OS já tem a NFS-e nº ${os.nfse_numero} marcada à mão (Relatórios › Notas de serviço). Se ela não vale, desmarque lá antes.`)
+      }
+      // Envio que deu ERRO (a Spedy pode ou não ter recebido): reenvia com o MESMO id, sem nota duplicada
+      const reenviar = (anteriores ?? []).find((n) => n.status === 'erro')
+      const doc = String(p.cpf || os.client_cpf || '').replace(/\D/g, '')
+      let notaId = reenviar?.id as string | undefined
+      if (!notaId) {
+        const { data: nova, error } = await admin.from('notas_fiscais').insert({
+          store_id: loja, emissor_id: emissor.id, modelo: 'nfse', origem: 'os', order_id: os.id, ambiente: amb,
+          status: 'processando', created_by: u.user.id, cpf_cnpj_cliente: doc || null,
+          destinatario_nome: String(os.client_name ?? '').slice(0, 120) || null,
+        }).select('id').single()
+        if (error) return erro(error.code === '23505' ? 'Esta OS já tem NFS-e em processamento.' : error.message)
+        notaId = nova.id
+      } else {
+        await admin.from('notas_fiscais').update({ status: 'processando', motivo: null, cpf_cnpj_cliente: doc || null, updated_at: new Date().toISOString() }).eq('id', notaId)
+      }
+      let corpo
+      try {
+        const veiculo = String(os.equipment ?? '').replace(/__QR_WALKIN_PLACEHOLDER__/g, '').trim()
+        corpo = montarNfse({
+          idIntegracao: notaId!, linhas: sv.linhas, desconto: sv.descontoServicos,
+          tomador: { documento: doc, nome: os.client_name },
+          observacao: veiculo ? `Veículo: ${veiculo}` : null,
+        }, confNfse)
+      } catch (e) {
+        await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message) }).eq('id', notaId)
+        return erro((e as Error).message)
+      }
+      // Valor da nota no sistema = o que o cliente pagou pelo serviço (com o desconto)
+      await admin.from('notas_fiscais').update({ valor: corpo.total.netAmount }).eq('id', notaId)
+      try {
+        const r = await spedy.emitirNfse(amb, await chaveDoEmissor(emissor.id), corpo)
+        await salvarRetorno(notaId!, r)
+        await marcarNfseNaOs(notaId!)
         return resp({ nota_id: notaId, ...r })
       } catch (e) {
         await admin.from('notas_fiscais').update({ status: 'erro', motivo: String((e as Error).message).slice(0, 500) }).eq('id', notaId)
@@ -730,9 +857,9 @@ Deno.serve(async (req) => {
       for (let i = 0; i < lista.length; i += 8) {
         await Promise.all(lista.slice(i, i + 8).map(async (n) => {
           try {
-            const r = await fetch(spedy.urlXml(n.ambiente as Ambiente, n.modelo as 'nfce' | 'nfe', n.fornecedor_nota_id!))
+            const r = await fetch(spedy.urlXml(n.ambiente as Ambiente, n.modelo as 'nfce' | 'nfe' | 'nfse', n.fornecedor_nota_id!))
             if (!r.ok) throw new Error(String(r.status))
-            const pasta = n.modelo === 'nfe' ? 'NF-e' : 'NFC-e'
+            const pasta = n.modelo === 'nfe' ? 'NF-e' : n.modelo === 'nfse' ? 'NFS-e' : 'NFC-e'
             arquivos[`${pasta}/${n.status === 'cancelada' ? 'canceladas/' : ''}${n.chave || `${n.modelo}-${n.serie}-${n.numero}`}.xml`] = new Uint8Array(await r.arrayBuffer())
           } catch { falhas.push(`${n.modelo} ${n.serie}-${n.numero}`) }
         }))
@@ -742,7 +869,7 @@ Deno.serve(async (req) => {
       const dataBr = (s: string | null) => (s ? new Date(s).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '')
       arquivos['resumo-notas.csv'] = strToU8(csv([
         ['Modelo', 'Série', 'Número', 'Status', 'Emitida em', 'Autorizada em', 'Cancelada em', 'Motivo do cancelamento', 'Valor', 'Cliente', 'CPF/CNPJ', 'Chave de acesso'],
-        ...lista.map((n) => [n.modelo === 'nfe' ? 'NF-e' : 'NFC-e', n.serie, n.numero, n.status, dataBr(n.created_at), dataBr(n.autorizada_em), dataBr(n.cancelada_em), n.cancel_motivo,
+        ...lista.map((n) => [n.modelo === 'nfe' ? 'NF-e' : n.modelo === 'nfse' ? 'NFS-e' : 'NFC-e', n.serie, n.numero, n.status, dataBr(n.created_at), dataBr(n.autorizada_em), dataBr(n.cancelada_em), n.cancel_motivo,
           String(n.valor ?? '').replace('.', ','), n.destinatario_nome, n.cpf_cnpj_cliente, n.chave]),
       ]))
       if ((inuts ?? []).length) {
@@ -753,7 +880,7 @@ Deno.serve(async (req) => {
       }
       arquivos['LEIA-ME.txt'] = strToU8([
         `XMLs das notas fiscais de ${de.split('-').reverse().join('/')} a ${ate.split('-').reverse().join('/')}.`,
-        'Pastas NFC-e e NF-e: XML autorizado de cada nota. Subpasta "canceladas": notas que foram canceladas depois (o evento de cancelamento está na SEFAZ; dados no resumo-notas.csv).',
+        'Pastas NFC-e, NF-e e NFS-e: XML autorizado de cada nota. Subpasta "canceladas": notas que foram canceladas depois (o evento de cancelamento está na SEFAZ; dados no resumo-notas.csv).',
         falhas.length ? `ATENÇÃO: não consegui baixar ${falhas.length} XML(s): ${falhas.join(', ')}. Baixe de novo mais tarde.` : 'Todos os XMLs foram baixados.',
       ].join('\r\n'))
       const zip = zipSync(arquivos, { level: 6 })
@@ -1040,13 +1167,16 @@ Deno.serve(async (req) => {
       .eq('id', p.nota_id).eq('store_id', loja).maybeSingle()
     if (!nota) return erro('Nota não encontrada.', 404)
     if (!nota.fornecedor_nota_id || !nota.emissor_id) return erro('Essa nota não chegou a ser enviada.')
-    if (nota.modelo !== 'nfce' && nota.modelo !== 'nfe') return erro('Tipo de nota ainda não suportado.')
+    if (!['nfce', 'nfe', 'nfse'].includes(nota.modelo)) return erro('Tipo de nota ainda não suportado.')
     const ehNfe = nota.modelo === 'nfe'
+    const consultar = nota.modelo === 'nfse' ? spedy.consultarNfse : ehNfe ? spedy.consultarNfe : spedy.consultarNfce
+    const cancelarNoFornecedor = nota.modelo === 'nfse' ? spedy.cancelarNfse : ehNfe ? spedy.cancelarNfe : spedy.cancelarNfce
     const chave = await chaveDoEmissor(nota.emissor_id)
 
     if (p.acao === 'atualizar') {
-      const r = await (ehNfe ? spedy.consultarNfe : spedy.consultarNfce)(nota.ambiente as Ambiente, chave, nota.fornecedor_nota_id)
+      const r = await consultar(nota.ambiente as Ambiente, chave, nota.fornecedor_nota_id)
       await salvarRetorno(nota.id, r)
+      await marcarNfseNaOs(nota.id)
       return resp({ nota_id: nota.id, ...r })
     }
 
@@ -1056,20 +1186,21 @@ Deno.serve(async (req) => {
       const motivo = String(p.motivo ?? '').trim()
       if (motivo.length < 15) return erro('Explique o motivo do cancelamento (mínimo 15 letras).')
       if (nota.status !== 'autorizada') return erro('Só dá para cancelar nota autorizada.')
-      await (ehNfe ? spedy.cancelarNfe : spedy.cancelarNfce)(nota.ambiente as Ambiente, chave, nota.fornecedor_nota_id, motivo)
-      const r = await (ehNfe ? spedy.consultarNfe : spedy.consultarNfce)(nota.ambiente as Ambiente, chave, nota.fornecedor_nota_id).catch(() => null)
+      await cancelarNoFornecedor(nota.ambiente as Ambiente, chave, nota.fornecedor_nota_id, motivo)
+      const r = await consultar(nota.ambiente as Ambiente, chave, nota.fornecedor_nota_id).catch(() => null)
       await admin.from('notas_fiscais').update({
         // Spedy cancela em segundo plano: até a SEFAZ confirmar, fica "processando" (o botão Consultar aparece)
         status: r?.status === 'cancelada' ? 'cancelada' : 'processando',
         cancel_motivo: motivo, cancelada_em: r?.status === 'cancelada' ? new Date().toISOString() : null,
         updated_at: new Date().toISOString(),
       }).eq('id', nota.id)
+      if (r?.status === 'cancelada') await marcarNfseNaOs(nota.id)
       return resp({ nota_id: nota.id, status: r?.status ?? 'processando' })
     }
 
     // Carta de correção (CC-e): só NF-e autorizada; não corrige valor, imposto, item, emitente nem destinatário
     if (p.acao === 'corrigir') {
-      if (!ehNfe) return erro('Carta de correção só existe para NF-e. NFC-e errada tem que ser cancelada.')
+      if (!ehNfe) return erro(nota.modelo === 'nfse' ? 'NFS-e não tem carta de correção: cancele e emita de novo.' : 'Carta de correção só existe para NF-e. NFC-e errada tem que ser cancelada.')
       if (nota.status !== 'autorizada') return erro('Só dá para corrigir NF-e autorizada.')
       const { data: podeVender } = await comoUsuario.rpc('pode_acao', { acao: 'balcao' })
       if (podeVender !== true) return erro('Sem permissão de Balcão.', 403)

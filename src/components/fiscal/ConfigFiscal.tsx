@@ -10,6 +10,7 @@ import { fmtCpf } from '@/lib/precoCliente';
 import { CertificadoA1, type EmissorCert } from './CertificadoA1';
 import { AcessoContador } from './AcessoContador';
 import { CheckupFiscal } from './ConferenteFiscal';
+import { ConfigNfse } from './ConfigNfse';
 import { FORMAS_NOTA_AUTO, formasDaNotaAuto } from '@/lib/fiscal';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -233,6 +234,8 @@ export function ConfigFiscal() {
         {erro && <p className="text-xs text-red-400">{erro}</p>}
         <Button className="w-full" disabled={saving || !!erro} onClick={salvar}>{saving ? 'Salvando...' : 'Salvar impostos'}</Button>
       </div>
+
+      <ConfigNfse />
     </div>
   );
 }

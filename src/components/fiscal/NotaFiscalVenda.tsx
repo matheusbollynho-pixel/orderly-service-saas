@@ -19,8 +19,8 @@ import { EntenderErroNota } from './ConferenteFiscal';
 const db = supabase as any;
 const brl = (v: number | null) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-/** Nota fiscal mais recente da venda (a "viva" vem antes). */
-export function useNotaDaVenda(balcaoOrderId: string, ativo: boolean, coluna: 'balcao_order_id' | 'order_id' = 'balcao_order_id') {
+/** Nota fiscal mais recente da venda (a "viva" vem antes). tipo 'servico' = a NFS-e da OS; 'produto' = NFC-e/NF-e das peças. */
+export function useNotaDaVenda(balcaoOrderId: string, ativo: boolean, coluna: 'balcao_order_id' | 'order_id' = 'balcao_order_id', tipo: 'produto' | 'servico' = 'produto') {
   const qc = useQueryClient();
   useEffect(() => {
     if (!ativo) return;
@@ -33,10 +33,11 @@ export function useNotaDaVenda(balcaoOrderId: string, ativo: boolean, coluna: 'b
     return () => { supabase.removeChannel(canal); };
   }, [balcaoOrderId, ativo, qc, coluna]);
   const q = useQuery({
-    queryKey: ['nota-venda', balcaoOrderId],
+    queryKey: ['nota-venda', balcaoOrderId, tipo],
     enabled: ativo,
     queryFn: async () => {
       const { data, error } = await db.from('notas_fiscais').select('*').eq(coluna, balcaoOrderId)
+        .in('modelo', tipo === 'servico' ? ['nfse'] : ['nfce', 'nfe'])
         .order('created_at', { ascending: false }).limit(5);
       if (error) throw error;
       const lista = (data ?? []) as NotaFiscal[];
