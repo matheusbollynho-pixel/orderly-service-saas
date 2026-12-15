@@ -4,6 +4,8 @@
 //  - NCM e unidade: produtos PARECIDOS da própria loja (fiscal_parecidos); depois o que OUTRAS LOJAS conferiram
 //    (fiscal_outras_lojas: 2+ lojas concordando, só NCM e unidade, sem texto de outra loja); se nada disso, a IA escolhe.
 //    A IA só serve se o código existir na tabela NCM oficial; descrição vaga = "nao_sei" (fica para escolher à mão).
+//    A IA responde em 2 etapas: 1ª sugere o código; 2ª escolhe o subitem só entre os códigos oficiais da posição
+//    sugerida, lendo o texto oficial (o subitem de memória errava: pneu de moto saía como pneu de ônibus).
 //  - CEST: tabela oficial do Convênio ICMS 142/18 pelo NCM (sem IA). Ter CEST não quer dizer que tem ST.
 //  - CSOSN, CFOP e origem: o padrão da loja (como ela já emite). A IA não decide regra de imposto.
 // POST { descricoes: string[] } com o login do usuário.
@@ -57,6 +59,26 @@ Regras:
 - "sugestao_da_loja" é o NCM que produtos parecidos do estoque da loja usam; confira se combina com a descrição antes de usar.
 - unidade: UN (unidade), PC (peça), JG (jogo), KT (kit), PAR (par), CJ (conjunto), CX (caixa), L (litro), ML, KG, G, M (metro). Na dúvida, UN. Gasolina/óleo a granel: L.
 - motivo: no máximo 12 palavras, em português, dizendo o que o item é (ex.: "pastilha de freio de moto: parte de motocicleta").
+Responda um item por "i" recebido.`
+
+// 2ª etapa: a 1ª resposta costuma acertar a posição (4 dígitos) e errar o subitem de memória (ex.: pneu de moto
+// virou 4011.20.10, pneu de ônibus). Aqui a IA só escolhe dentro dos códigos OFICIAIS daquela posição, lendo o texto.
+const Conferida = z.object({
+  itens: z.array(z.object({
+    i: z.number().int(),
+    ncm: z.string(),
+    opcoes: z.array(z.string()),
+    motivo: z.string(),
+  })),
+})
+const INSTRUCOES_CONFERIR = `Você confere o código NCM de itens digitados à mão numa loja/oficina brasileira.
+Cada item traz a descrição e a lista de códigos OFICIAIS da tabela NCM (com o texto oficial de cada um).
+Escolha na lista do item o código cujo texto oficial descreve aquele item. Leia o texto inteiro: tipo de veículo (moto, carro, ônibus/caminhão, bicicleta), material, uso, medida, com ou sem aditivo.
+Regras:
+- Só vale código que está na lista do próprio item. Não use código de memória.
+- Se nenhum código da lista descreve o item, ou a descrição não diz o necessário para escolher, responda "nao_sei".
+- opcoes: outros códigos da mesma lista que também podem ser o item (0 a 3), quando depende de detalhe que a descrição não diz. Com certeza de um só: [].
+- motivo: no máximo 12 palavras, em português, dizendo o que o item é.
 Responda um item por "i" recebido.`
 
 interface Memoria { descricao: string; ncm: string; unidade: string; cest: string | null; csosn: string; cfop: string; origem: number }
@@ -167,6 +189,60 @@ Deno.serve(async (req) => {
         } catch (e) {
           console.error('fiscal-sugerir-itens: erro da IA', e instanceof Anthropic.APIError ? `${e.status} ${e.message}` : e)
           ia = 'falhou'
+        }
+      }
+    }
+
+    // 2ª etapa: confere o subitem dentro dos códigos OFICIAIS da posição (4 dígitos) que a IA sugeriu.
+    // Item que a conferência não confirma fica sem NCM da IA (a pessoa escolhe). Se a chamada falhar, fica a 1ª resposta.
+    if (ia === 'ok' && daIa.size) {
+      const posicoes = new Map<string, string[]>()
+      for (const [d, a] of daIa) {
+        const ps = [...new Set([a.ncm, ...a.opcoes].filter((n) => n.length === 8).map((n) => n.slice(0, 4)))]
+        if (ps.length) posicoes.set(d, ps)
+      }
+      const todas = [...new Set([...posicoes.values()].flat())].slice(0, 15)
+      const porPosicao = new Map<string, { ncm: string; descricao: string }[]>()
+      await Promise.all(todas.map(async (p) => {
+        const { data } = await admin.from('ncm_oficial').select('codigo, descricao_completa').like('codigo', `${p}%`).order('codigo').limit(150)
+        porPosicao.set(p, ((data ?? []) as { codigo: string; descricao_completa: string }[])
+          .filter((o) => o.codigo.length === 8).map((o) => ({ ncm: o.codigo, descricao: o.descricao_completa.slice(-220) })))
+      }))
+      const lista = [...posicoes.entries()]
+        .map(([d, ps]) => ({ d, codigos: ps.flatMap((p) => porPosicao.get(p) ?? []) }))
+        .filter((x) => x.codigos.length)
+      if (lista.length) {
+        try {
+          const r = await claude.messages.parse({
+            model: MODELO,
+            max_tokens: 4000,
+            output_config: { format: zodOutputFormat(Conferida), effort: 'low' },
+            system: INSTRUCOES_CONFERIR,
+            messages: [{ role: 'user', content: `DADOS (JSON):\n${JSON.stringify({ itens: lista.map((x, i) => ({ i, descricao: x.d, codigos_oficiais: x.codigos })) })}` }],
+          })
+          await logAiUsage(admin, loja, 'fiscal-sugerir-itens', { model: MODELO, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens })
+          if (r.stop_reason === 'refusal' || r.stop_reason === 'max_tokens' || !r.parsed_output) {
+            console.error('fiscal-sugerir-itens: conferência sem resposta utilizável', r.stop_reason)
+          } else {
+            const respondidos = new Set<string>()
+            for (const x of r.parsed_output.itens) {
+              const item = lista[x.i]
+              if (!item || respondidos.has(item.d)) continue
+              respondidos.add(item.d)
+              const validos = new Set(item.codigos.map((c) => c.ncm))
+              const n = x.ncm.replace(/\D/g, '')
+              const ok = validos.has(n)
+              const antes = daIa.get(item.d)!
+              daIa.set(item.d, {
+                ncm: ok ? n : '', unidade: antes.unidade, motivo: ok ? x.motivo.slice(0, 120) : antes.motivo,
+                opcoes: [...new Set(x.opcoes.map((o) => o.replace(/\D/g, '')).filter((o) => validos.has(o) && o !== n))].slice(0, 4),
+              })
+            }
+            // Mandado para conferir e sem resposta: não confirma o código de memória
+            for (const x of lista) if (!respondidos.has(x.d)) daIa.set(x.d, { ...daIa.get(x.d)!, ncm: '', opcoes: [] })
+          }
+        } catch (e) {
+          console.error('fiscal-sugerir-itens: erro na conferência', e instanceof Anthropic.APIError ? `${e.status} ${e.message}` : e)
         }
       }
     }
