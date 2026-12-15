@@ -56,6 +56,7 @@ Regras:
 - Termos de oficina: "relação", "kit relação" e "kit transmissão" de moto são a mesma coisa = conjunto corrente + coroa + pinhão vendido junto, parte de motocicleta (8714.10.00). Óleo de motor (20W50, 10W30, 2T, 4T, de marca como Mobil, Shell, Motul, Lubrax) = óleo lubrificante acabado, com aditivos (2710.19.32); ponha 2710.19.31 (sem aditivos) em opcoes.
 - Serviço (mão de obra, instalação, revisão, frete): "nao_sei" (serviço não vai na nota de mercadoria).
 - Parte de moto que não tem posição própria na tabela costuma ser 8714.10.00 (partes e acessórios de motocicletas); parte de carro, 8708. Peça com posição própria (pneu, câmara, bateria, vela, lâmpada, óleo, rolamento, corrente, parafuso...) vai na posição dela.
+- "loja.atende" diz se a loja trabalha só com motos, só com carros ou com os dois. Quando a descrição não diz o veículo e a loja é só de um tipo, a peça é desse tipo. Se a descrição diz outro veículo, vale a descrição.
 - "sugestao_da_loja" é o NCM que produtos parecidos do estoque da loja usam; confira se combina com a descrição antes de usar.
 - unidade: UN (unidade), PC (peça), JG (jogo), KT (kit), PAR (par), CJ (conjunto), CX (caixa), L (litro), ML, KG, G, M (metro). Na dúvida, UN. Gasolina/óleo a granel: L.
 - motivo: no máximo 12 palavras, em português, dizendo o que o item é (ex.: "pastilha de freio de moto: parte de motocicleta").
@@ -78,6 +79,7 @@ Regras:
 - Só vale código que está na lista do próprio item. Não use código de memória.
 - Se nenhum código da lista descreve o item, ou a descrição não diz o necessário para escolher, responda "nao_sei".
 - opcoes: outros códigos da mesma lista que também podem ser o item (0 a 3), quando depende de detalhe que a descrição não diz. Com certeza de um só: [].
+- "loja_atende" diz se a loja trabalha só com motos, só com carros ou com os dois. Quando a descrição não diz o veículo e a loja é só de um tipo, use esse tipo. Se a descrição diz outro veículo, vale a descrição.
 - motivo: no máximo 12 palavras, em português, dizendo o que o item é.
 Responda um item por "i" recebido.`
 
@@ -108,7 +110,7 @@ Deno.serve(async (req) => {
 
     const [{ data: mem }, { data: cfg }] = await Promise.all([
       comoUsuario.rpc('fiscal_itens_avulsos_ler', { p_descricoes: descricoes }),
-      admin.from('store_settings').select('company_name, ia_ramo, ia_o_que_vende, fiscal_cfop_padrao, fiscal_csosn_padrao, fiscal_origem_padrao')
+      admin.from('store_settings').select('company_name, ia_ramo, ia_o_que_vende, vehicle_type, fiscal_cfop_padrao, fiscal_csosn_padrao, fiscal_origem_padrao')
         .eq('id', loja).single(),
     ])
     const memoria = new Map(((mem ?? []) as Memoria[]).map((m) => [m.descricao, m]))
@@ -117,6 +119,8 @@ Deno.serve(async (req) => {
       cfop: String(cfg?.fiscal_cfop_padrao ?? '5102'),
       origem: Number(cfg?.fiscal_origem_padrao ?? 0),
     }
+    // "A loja atende" (Configurações): só motos, só carros ou os dois. Pista para a IA quando a descrição não diz o veículo.
+    const atende = ({ moto: 'só motos', carro: 'só carros', ambos: 'motos e carros' } as Record<string, string>)[String(cfg?.vehicle_type ?? '')] ?? null
     const faltam = descricoes.filter((d) => !memoria.has(d))
 
     // Produtos parecidos da loja (forte = 3+ produtos e 60%+ dos parecidos no mesmo NCM)
@@ -160,7 +164,7 @@ Deno.serve(async (req) => {
           .filter((o) => !(o.capitulo >= 1 && o.capitulo <= 21))
           .map((o) => ({ ncm: o.codigo, descricao: o.descricao_completa.slice(-140) }))
         const dados = {
-          loja: { nome: cfg?.company_name ?? null, ramo: cfg?.ia_ramo ?? null, o_que_vende: cfg?.ia_o_que_vende ?? null },
+          loja: { nome: cfg?.company_name ?? null, ramo: cfg?.ia_ramo ?? null, o_que_vende: cfg?.ia_o_que_vende ?? null, atende: atende },
           ncm_que_a_loja_usa: ncmDaLoja,
           itens: paraIa.map((d, i) => ({ i, descricao: d, sugestao_da_loja: parecidos.get(d)?.ncm ?? null })),
         }
@@ -218,7 +222,7 @@ Deno.serve(async (req) => {
             max_tokens: 4000,
             output_config: { format: zodOutputFormat(Conferida), effort: 'low' },
             system: INSTRUCOES_CONFERIR,
-            messages: [{ role: 'user', content: `DADOS (JSON):\n${JSON.stringify({ itens: lista.map((x, i) => ({ i, descricao: x.d, codigos_oficiais: x.codigos })) })}` }],
+            messages: [{ role: 'user', content: `DADOS (JSON):\n${JSON.stringify({ loja_atende: atende, itens: lista.map((x, i) => ({ i, descricao: x.d, codigos_oficiais: x.codigos })) })}` }],
           })
           await logAiUsage(admin, loja, 'fiscal-sugerir-itens', { model: MODELO, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens })
           if (r.stop_reason === 'refusal' || r.stop_reason === 'max_tokens' || !r.parsed_output) {
