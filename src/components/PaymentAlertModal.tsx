@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useStore } from '@/contexts/StoreContext';
+import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
-import { CreditCard, Copy, ExternalLink, Loader2, X, AlertTriangle, XCircle } from 'lucide-react';
+import { CreditCard, Copy, ExternalLink, Loader2, LogOut, X, AlertTriangle, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
 function fmtDate(dateStr: string | null) {
@@ -35,6 +36,7 @@ interface SubInfo {
 
 export function PaymentAlertModal() {
   const { storeId, isOwner } = useStore();
+  const { signOut } = useAuth();
   const [subInfo, setSubInfo] = useState<SubInfo | null>(null);
   // Loja em teste grátis: data em que o teste acaba (null = não é teste)
   const [trialEndsAt, setTrialEndsAt] = useState<string | null>(null);
@@ -306,17 +308,25 @@ export function PaymentAlertModal() {
           )}
         </div>
 
-        {!blocked && (
-          <div className="px-5 pb-4">
+        {/* Sair da conta: quem usa mais de uma loja não fica preso na tela de bloqueio de uma delas */}
+        <div className="px-5 pb-4 flex items-center justify-center gap-4">
+          {!blocked && (
             <button
               type="button"
               onClick={() => setDismissed(true)}
-              className="w-full text-xs text-muted-foreground hover:text-foreground text-center transition-colors"
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors"
             >
               Lembrar mais tarde
             </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            onClick={async () => { await signOut(); window.location.href = '/'; }}
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Sair da conta
+          </button>
+        </div>
       </div>
     </div>
   );
