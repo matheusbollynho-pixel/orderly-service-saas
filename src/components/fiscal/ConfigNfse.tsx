@@ -15,7 +15,7 @@ import { chamarFiscal } from '@/lib/fiscal';
 type Nfse = {
   fiscal_nfse_ativo?: boolean; fiscal_nfse_item_lc116?: string | null; fiscal_nfse_cod_municipal?: string | null;
   fiscal_nfse_cnae?: string | null; fiscal_nfse_nbs?: string | null; fiscal_nfse_cod_nacional?: string | null;
-  fiscal_nfse_aliquota_iss?: number | null; fiscal_nfse_tributacao?: string | null;
+  fiscal_nfse_aliquota_iss?: number | null; fiscal_nfse_tributacao?: string | null; fiscal_nfse_ind_op?: string | null;
 };
 type Pede = { lc116: boolean; municipal: boolean; cnae: boolean; nbs: boolean; nacional: boolean };
 type Municipio = {
@@ -32,6 +32,12 @@ const TRIBUTACAO = [
   { v: 'exemption', nome: 'Isento' },
   { v: 'immune', nome: 'Imune' },
   { v: 'nonIncidence', nome: 'Não incidência' },
+];
+// Indicador da operação do IBS/CBS (Anexo VII da NFS-e nacional, art. 11 inc. V: serviço sobre bem móvel material)
+const IND_OP = [
+  { v: "", nome: "Não enviar (a prefeitura ainda não pede)" },
+  { v: "050101", nome: "050101 · Conserto na oficina (estabelecimento da loja)" },
+  { v: "050102", nome: "050102 · Conserto no endereço do cliente" },
 ];
 const METODO: Record<string, string> = { normal: 'sistema da prefeitura', annfs: 'Emissor Nacional', alt: 'sistema da prefeitura (alternativo)' };
 const REGIME: Record<string, string> = { regimeNormal: 'regime normal', simplesNacional: 'Simples Nacional', simplesNacionalMEI: 'MEI', simplesNacionalExcessoSublimite: 'Simples (excesso de sublimite)' };
@@ -97,6 +103,7 @@ export function ConfigNfse() {
   const [nacional, setNacional] = useState('');
   const [iss, setIss] = useState('');
   const [trib, setTrib] = useState('taxationInMunicipality');
+  const [indOp, setIndOp] = useState('');
   const [mun, setMun] = useState<Municipio | null>(null);
   const [consultando, setConsultando] = useState(false);
   const [sug, setSug] = useState<Sugestao | null>(null);
@@ -109,6 +116,7 @@ export function ConfigNfse() {
     setCnae(f.fiscal_nfse_cnae ?? ''); setNbs(f.fiscal_nfse_nbs ?? ''); setNacional(f.fiscal_nfse_cod_nacional ?? '');
     setIss(f.fiscal_nfse_aliquota_iss == null ? '' : String(f.fiscal_nfse_aliquota_iss).replace('.', ','));
     setTrib(f.fiscal_nfse_tributacao ?? 'taxationInMunicipality');
+    setIndOp(f.fiscal_nfse_ind_op ?? '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings?.id]);
 
@@ -155,7 +163,7 @@ export function ConfigNfse() {
     saveSettings({
       fiscal_nfse_ativo: ativo, fiscal_nfse_item_lc116: lc116.trim() || null, fiscal_nfse_cod_municipal: municipal.trim() || null,
       fiscal_nfse_cnae: cnae.trim() || null, fiscal_nfse_nbs: nbs.trim() || null, fiscal_nfse_cod_nacional: nacional.trim() || null,
-      fiscal_nfse_aliquota_iss: num(iss), fiscal_nfse_tributacao: trib,
+      fiscal_nfse_aliquota_iss: num(iss), fiscal_nfse_tributacao: trib, fiscal_nfse_ind_op: indOp || null,
     } as Partial<StoreSettings>);
   };
 
@@ -247,6 +255,13 @@ export function ConfigNfse() {
         <select value={trib} onChange={(e) => setTrib(e.target.value)} className={campo}>
           {TRIBUTACAO.map((t) => <option key={t.v} value={t.v}>{t.nome}</option>)}
         </select>
+      </div>
+      <div className="space-y-1">
+        <label className={rotulo}>Reforma tributária (IBS/CBS) · indicador da operação</label>
+        <select value={indOp} onChange={(e) => setIndOp(e.target.value)} className={campo}>
+          {IND_OP.map((o) => <option key={o.v} value={o.v}>{o.nome}</option>)}
+        </select>
+        <p className="text-[10px] text-neutral-500">Se a nota da prefeitura já mostra o bloco IBS/CBS, escolha um. Vai com CST 000 e classificação 000001 (tributação integral); na transição é só informativo, não cobra.</p>
       </div>
       <label className="flex items-center gap-2 text-sm text-neutral-200 cursor-pointer">
         <input type="checkbox" className="h-4 w-4 accent-emerald-500" checked={ativo} onChange={(e) => setAtivo(e.target.checked)} />

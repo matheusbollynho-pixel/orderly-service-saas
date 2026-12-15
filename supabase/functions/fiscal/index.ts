@@ -726,13 +726,14 @@ Deno.serve(async (req) => {
       if (podeVender !== true) return erro('Sem permissão de Balcão para emitir nota.', 403)
       if (!p.order_id) return erro('Informe a OS.')
       const { data: cn, error: cnErr } = await admin.from('store_settings')
-        .select('fiscal_nfse_ativo, fiscal_nfse_item_lc116, fiscal_nfse_cod_municipal, fiscal_nfse_cnae, fiscal_nfse_nbs, fiscal_nfse_cod_nacional, fiscal_nfse_aliquota_iss, fiscal_nfse_tributacao')
+        .select('fiscal_nfse_ativo, fiscal_nfse_item_lc116, fiscal_nfse_cod_municipal, fiscal_nfse_cnae, fiscal_nfse_nbs, fiscal_nfse_cod_nacional, fiscal_nfse_aliquota_iss, fiscal_nfse_tributacao, fiscal_nfse_ind_op')
         .eq('id', loja).single()
       if (cnErr || !cn?.fiscal_nfse_ativo) return erro('A nota de serviço (NFS-e) não está ligada nesta loja.', 403)
       const confNfse: ConfigNfse = {
         itemLc116: cn.fiscal_nfse_item_lc116, codigoMunicipal: cn.fiscal_nfse_cod_municipal, cnae: cn.fiscal_nfse_cnae,
         nbs: cn.fiscal_nfse_nbs, codigoNacional: cn.fiscal_nfse_cod_nacional,
         aliquotaIss: cn.fiscal_nfse_aliquota_iss != null ? Number(cn.fiscal_nfse_aliquota_iss) : null, tributacao: cn.fiscal_nfse_tributacao,
+        indOp: cn.fiscal_nfse_ind_op,
       }
       // CNPJ de serviços, se a loja tiver um à parte; senão o mesmo das vendas
       const { data: emissores } = await admin.from('fiscal_emissores').select('id, papel')

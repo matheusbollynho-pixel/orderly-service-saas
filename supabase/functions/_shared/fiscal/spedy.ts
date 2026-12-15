@@ -419,6 +419,8 @@ export interface ConfigNfse {
   aliquotaIss: number | null
   /** taxationInMunicipality, exemption, immune... (padrão: tributado no município) */
   tributacao: string | null
+  /** Indicador da operação do IBS/CBS (cIndOp, Anexo VII da NFS-e), ex.: "050101". Vazio = nota sem o grupo IBS/CBS. */
+  indOp?: string | null
 }
 export interface ServicoNfse {
   idIntegracao: string
@@ -463,6 +465,7 @@ export function montarNfse(s: ServicoNfse, c: ConfigNfse) {
   const email = String(s.tomador?.email ?? '').trim()
   const trib = TRIBUTACOES.includes(String(c.tributacao)) ? String(c.tributacao) : 'taxationInMunicipality'
   const so = (v: string | null) => String(v ?? '').trim() || undefined
+  const indOp = String(c.indOp ?? '').replace(/\D/g, '')
   return {
     integrationId: s.idIntegracao,
     description: texto,
@@ -473,6 +476,9 @@ export function montarNfse(s: ServicoNfse, c: ConfigNfse) {
     ...(so(c.nbs) ? { nbsCode: so(c.nbs) } : {}),
     ...(so(c.codigoNacional) ? { nationalTaxationCode: so(c.codigoNacional) } : {}),
     taxationType: trib,
+    // Reforma Tributária: CST 000 + classificação 000001 (tributação integral); na transição é só informativo.
+    // A empresa precisa estar com "campos da Reforma Tributária" ligado na Spedy.
+    ...(indOp.length === 6 ? { ibsCbs: { cst: 0, classification: 1, operationIndicatorCode: indOp, isPersonalUse: false } } : {}),
     ...(docOk ? { receiver: { federalTaxNumber: doc, ...(nome ? { name: nome.slice(0, 115) } : {}), ...(/^\S+@\S+\.\S+$/.test(email) ? { email } : {}) } } : {}),
     total: {
       invoiceAmount: bruto,
