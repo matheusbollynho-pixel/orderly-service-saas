@@ -7,7 +7,9 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Checkbox } from '@/components/ui/checkbox';
-import { User, MapPin, Phone, Wrench, FileText, ArrowLeft, Truck, AlertCircle } from 'lucide-react';
+import { User, MapPin, Phone, Wrench, FileText, ArrowLeft, Truck, AlertCircle, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { buscarCep, enderecoEmLinha } from '@/lib/cnpj';
 import { ClientSearch } from '@/components/ClientSearch';
 import { Client, Motorcycle } from '@/hooks/useClients';
 import { getMaintenanceKeywords, findKeywordInText, type MaintenanceKeyword } from '@/services/maintenanceReminderService';
@@ -20,13 +22,49 @@ interface ClientData {
   name: string;
   cpf: string;
   phone: string;
+  /** Rua (ou o endereço em texto corrido de cadastros antigos) */
   address: string;
   numero?: string;
+  cep?: string;
+  complemento?: string;
+  bairro?: string;
+  cidade?: string;
+  uf?: string;
+  cidadeIbge?: string;
   apelido?: string;
   instagram?: string;
   autoriza_instagram?: boolean;
   autoriza_lembretes?: boolean;
   birth_date?: string; // YYYY-MM-DD
+}
+
+/** Endereço do cadastro do cliente para o formulário: campos separados se tiver; senão o texto antigo vai na Rua. */
+function enderecoDoCadastro(c: object) {
+  const s = (k: string) => String((c as Record<string, unknown>)[k] ?? '').trim();
+  if (s('logradouro')) {
+    return { address: s('logradouro'), numero: s('numero'), complemento: s('complemento'), bairro: s('bairro'), cep: s('cep'), cidade: s('cidade'), uf: s('state'), cidadeIbge: s('cidade_ibge') };
+  }
+  return { address: s('endereco'), numero: '', complemento: '', bairro: '', cep: '', cidade: '', uf: '', cidadeIbge: '' };
+}
+
+/**
+ * O que gravar: o texto de sempre (OS e cadastro) e, quando veio pelo CEP, os campos separados do cadastro,
+ * que a NF-e usa para já abrir preenchida. Sem CEP não grava campos (o texto pode ser um endereço antigo inteiro).
+ */
+function enderecoParaSalvar(cl: ClientData) {
+  const t = (v?: string) => (v ?? '').trim();
+  const cep = t(cl.cep).replace(/\D/g, '');
+  const rua = t(cl.address);
+  const linha = enderecoEmLinha({ logradouro: rua, numero: t(cl.numero), complemento: t(cl.complemento), bairro: t(cl.bairro) });
+  const cidadeUf = [t(cl.cidade), t(cl.uf)].filter(Boolean).join('/');
+  const temCampos = cep.length === 8 && !!rua && !!t(cl.cidade);
+  return {
+    endereco_texto: [linha, cidadeUf].filter(Boolean).join(' - '),
+    endereco_campos: temCampos ? {
+      cep, logradouro: rua, numero: t(cl.numero) || null, complemento: t(cl.complemento) || null, bairro: t(cl.bairro) || null,
+      cidade: t(cl.cidade), state: t(cl.uf).toUpperCase() || null, cidade_ibge: t(cl.cidadeIbge) || null,
+    } : null,
+  };
 }
 
 interface MotoData {
@@ -137,7 +175,7 @@ export function OrderForm({ onSubmit, onCancel, isSubmitting, initialData }: { o
           name: client.name ?? prev.client.name,
           cpf: client.cpf ?? '',
           phone: client.phone ?? prev.client.phone,
-          address: client.endereco ?? '',
+          ...enderecoDoCadastro(client),
           apelido: client.apelido ?? '',
           instagram: client.instagram ?? '',
           autoriza_instagram: client.autoriza_instagram ?? false,
@@ -187,8 +225,7 @@ export function OrderForm({ onSubmit, onCancel, isSubmitting, initialData }: { o
         name: client.name,
         cpf: client.cpf,
         phone: client.phone || '',
-        address: client.endereco || '',
-        numero: '',
+        ...enderecoDoCadastro(client),
         apelido: client.apelido || '',
         instagram: client.instagram || '',
         autoriza_instagram: client.autoriza_instagram || false,
@@ -280,10 +317,33 @@ export function OrderForm({ onSubmit, onCancel, isSubmitting, initialData }: { o
     });
   };
 
+  // CEP com 8 números: preenche rua, bairro, cidade e UF (ViaCEP) e leva o cursor para o Número.
+  // CEP de cidade pequena vem sem rua e bairro: aí fica o que já estava digitado.
+  const numeroRef = useRef<HTMLInputElement>(null);
+  const [buscandoCep, setBuscandoCep] = useState(false);
+  const mudarCep = async (v: string) => {
+    updateField('client', 0, 'cep', v);
+    const c = v.replace(/\D/g, '');
+    if (c.length !== 8) return;
+    setBuscandoCep(true);
+    const r = await buscarCep(c);
+    setBuscandoCep(false);
+    if (!r) { toast.error('Não achei esse CEP (ou a consulta está fora do ar). Preencha o endereço à mão.'); return; }
+    setFormData(prev => (prev.client.cep ?? '').replace(/\D/g, '') !== c ? prev : ({
+      ...prev,
+      client: {
+        ...prev.client,
+        address: r.logradouro || prev.client.address, bairro: r.bairro || prev.client.bairro,
+        cidade: r.cidade || prev.client.cidade, uf: r.uf || prev.client.uf, cidadeIbge: r.cidadeIbge || prev.client.cidadeIbge,
+      },
+    }));
+    if (!formData.client.numero?.trim()) numeroRef.current?.focus();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     console.log('📋 Formulário enviado:', formData);
-    onSubmit(formData);
+    onSubmit({ ...formData, client: { ...formData.client, ...enderecoParaSalvar(formData.client) } });
   };
 
   const isValid =
@@ -401,7 +461,19 @@ export function OrderForm({ onSubmit, onCancel, isSubmitting, initialData }: { o
 
             <div className="space-y-2 md:col-span-2">
               <Label className="flex items-center gap-2 font-semibold"><MapPin className="h-4 w-4" /> Endereço</Label>
-              <Input placeholder="Rua das Flores, 123, Centro - Paulo Afonso/BA" value={formData.client.address} onChange={(e) => updateField('client', 0, 'address', e.target.value)} className="h-12" />
+              <div className="grid grid-cols-6 gap-2">
+                <div className="relative col-span-2">
+                  <Input placeholder="CEP" inputMode="numeric" value={formData.client.cep ?? ''} onChange={(e) => mudarCep(e.target.value)} className="h-12" aria-label="CEP" />
+                  {buscandoCep && <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />}
+                </div>
+                <Input placeholder="Rua" value={formData.client.address} onChange={(e) => updateField('client', 0, 'address', e.target.value)} className="col-span-4 h-12" aria-label="Rua" />
+                <Input ref={numeroRef} placeholder="Número" value={formData.client.numero ?? ''} onChange={(e) => updateField('client', 0, 'numero', e.target.value)} className="col-span-2 h-12" aria-label="Número" />
+                <Input placeholder="Complemento (opcional)" value={formData.client.complemento ?? ''} onChange={(e) => updateField('client', 0, 'complemento', e.target.value)} className="col-span-4 h-12" aria-label="Complemento" />
+                <Input placeholder="Bairro" value={formData.client.bairro ?? ''} onChange={(e) => updateField('client', 0, 'bairro', e.target.value)} className="col-span-3 h-12" aria-label="Bairro" />
+                <Input placeholder="Cidade" value={formData.client.cidade ?? ''} onChange={(e) => { updateField('client', 0, 'cidade', e.target.value); updateField('client', 0, 'cidadeIbge', ''); }} className="col-span-2 h-12" aria-label="Cidade" />
+                <Input placeholder="UF" maxLength={2} value={formData.client.uf ?? ''} onChange={(e) => updateField('client', 0, 'uf', e.target.value.toUpperCase())} className="col-span-1 h-12 px-2 text-center" aria-label="UF" />
+              </div>
+              <p className="text-xs text-muted-foreground">Digite o CEP que rua, bairro e cidade vêm sozinhos. Com o endereço completo, a NF-e deste cliente já sai preenchida.</p>
             </div>
           </div>
         </TabsContent>

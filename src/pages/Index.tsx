@@ -185,6 +185,9 @@ export default function Index() {
       }
 
       // 1️⃣ SALVAR CLIENTE
+      // O formulário já manda o endereço montado (com o CEP, também em campos); o cálculo antigo fica de reserva
+      const enderecoTexto = (formData.client.endereco_texto
+        ?? `${formData.client.address || ''}${formData.client.numero ? ', ' + formData.client.numero : ''}`).trim();
       const clientData = {
         name: formData.client.name,
         cpf: formData.client.cpf.replace(/\D/g, ''), // Remove formatação
@@ -193,7 +196,9 @@ export default function Index() {
         instagram: formData.client.instagram || null,
         autoriza_instagram: !!formData.client.autoriza_instagram,
         autoriza_lembretes: formData.client.autoriza_lembretes !== false,
-        endereco: `${formData.client.address || ''}${formData.client.numero ? ', ' + formData.client.numero : ''}`.trim() || null,
+        endereco: enderecoTexto || null,
+        // Endereço em campos (veio pelo CEP): a NF-e deste cliente já abre preenchida. Sem CEP, não mexe nos campos do cadastro.
+        ...(formData.client.endereco_campos ?? {}),
         birth_date: formData.client.birth_date || null,
       };
 
@@ -271,8 +276,8 @@ export default function Index() {
 Retirada: ${retiradaInfo}`;
 
       // 3️⃣ CRIAR ORDEM DE SERVIÇO
-      const fullAddress = `${formData.client.address || ''}${formData.client.numero ? ', ' + formData.client.numero : ''}`.trim();
-      
+      const fullAddress = enderecoTexto;
+
       const orderData = {
         client_id: savedClient.id, // Vincular com o cliente salvo
         motorcycle_id: primaryMotorcycleId,
