@@ -12,7 +12,7 @@ import { strToU8, zipSync } from 'https://esm.sh/fflate@0.8.2'
 import { pecasDaOs, qtdDoTexto, servicosDaOs } from '../_shared/fiscal/os.ts'
 import { liquidoPorUnidade, montarNotaFiado, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
 import { checkupFiscal } from '../_shared/fiscal/conferente.ts'
-import { agoraBrasilia, autorizadosXml, itemComSt, montarNfce, montarNfe, montarNfse, spedy, type ConfigNfse, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
+import { agoraBrasilia, autorizadosXml, documentoValido, itemComSt, montarNfce, montarNfe, montarNfse, spedy, type ConfigNfse, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
 import { lerXmlNota, montarDevolucao, somarDevolvidos, type NotaLida } from '../_shared/fiscal/devolucao.ts'
 
 const URL = Deno.env.get('SUPABASE_URL')!
@@ -761,6 +761,8 @@ Deno.serve(async (req) => {
       // Envio que deu ERRO (a Spedy pode ou não ter recebido): reenvia com o MESMO id, sem nota duplicada
       const reenviar = (anteriores ?? []).find((n) => n.status === 'erro')
       const doc = String(p.cpf || os.client_cpf || '').replace(/\D/g, '')
+      // A prefeitura recusa NFS-e sem tomador (Paulo Afonso: E013): não envia sem CPF/CNPJ válido
+      if (!documentoValido(doc)) return erro('Digite um CPF ou CNPJ válido do cliente: a prefeitura não aceita nota de serviço sem ele.')
       let notaId = reenviar?.id as string | undefined
       if (!notaId) {
         const { data: nova, error } = await admin.from('notas_fiscais').insert({

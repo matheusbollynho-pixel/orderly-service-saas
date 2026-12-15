@@ -434,6 +434,22 @@ export interface ServicoNfse {
 const brl = (v: number) => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const TRIBUTACOES = ['taxationInMunicipality', 'taxationOutsideMunicipality', 'exemption', 'immune', 'suspendedByCourt', 'suspendedByAdministrativeProcedure', 'exportation', 'nonIncidence']
 
+/** CPF ou CNPJ com dígitos verificadores certos (só números na entrada). */
+export function documentoValido(v: string | null | undefined): boolean {
+  const d = String(v ?? '').replace(/\D/g, '')
+  if (/^(\d)\1+$/.test(d)) return false
+  if (d.length === 11) {
+    const dv = (n: number) => { let s = 0; for (let i = 0; i < n; i++) s += Number(d[i]) * (n + 1 - i); return (s * 10) % 11 % 10 }
+    return dv(9) === Number(d[9]) && dv(10) === Number(d[10])
+  }
+  if (d.length === 14) {
+    const dv = (base: string) => { let s = 0, p = base.length - 7; for (const n of base) { s += Number(n) * p--; if (p < 2) p = 9 } const r = s % 11; return r < 2 ? 0 : 11 - r }
+    const d1 = dv(d.slice(0, 12)); const d2 = dv(d.slice(0, 12) + d1)
+    return d.endsWith(`${d1}${d2}`)
+  }
+  return false
+}
+
 /** O que falta configurar para emitir NFS-e (lista vazia = pronto). */
 export function faltaConfigNfse(c: ConfigNfse): string[] {
   const f: string[] = []

@@ -33,8 +33,9 @@ function C({ l, children, className = '' }: { l: string; children: React.ReactNo
 export function NovaNfe({ aberto, onFechar, onEnviada, balcaoOrderId, orderId, clientId, clientNome, clientDoc }: {
   aberto: boolean;
   onFechar: () => void;
-  /** Chamado quando a NF-e foi enviada (autorizada, recusada ou aguardando), antes de fechar. Fechar sem enviar não chama. */
-  onEnviada?: () => void;
+  /** Chamado quando a NF-e foi enviada (autorizada, recusada ou aguardando), antes de fechar, com o CPF/CNPJ usado
+   *  (a nota de serviço da OS sai com o mesmo). Fechar sem enviar não chama. */
+  onEnviada?: (documento: string) => void;
   /** Venda do balcão (itens e pagamento vêm dela). Sem venda nem OS = NF-e avulsa. */
   balcaoOrderId?: string;
   /** OS: a NF-e leva só as peças */
@@ -158,7 +159,7 @@ export function NovaNfe({ aberto, onFechar, onEnviada, balcaoOrderId, orderId, c
     esperandoConferencia.current = false;
     qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
     if (balcaoOrderId || orderId) qc.invalidateQueries({ queryKey: ['nota-venda', balcaoOrderId ?? orderId] });
-    onEnviada?.();
+    onEnviada?.(dig(d.documento));
     onFechar();
   };
   const concluirRef = useRef(concluir);

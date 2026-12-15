@@ -8,7 +8,8 @@ import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fmtCpf } from '@/lib/precoCliente';
-import { docDaNota } from '@/lib/documento';
+import { cpfValido, docDaNota } from '@/lib/documento';
+import { cnpjValido } from '@/lib/cnpj';
 import { STATUS_NOTA, ErroConferirFiscal, chamarFiscal, emAndamento, urlPdf, abrirPdf, enviarNotaWhatsApp, type NotaFiscal } from '@/lib/fiscal';
 import { NotaFiscalVenda, useNotaDaVenda } from './NotaFiscalVenda';
 import { EntenderErroNota } from './ConferenteFiscal';
@@ -19,6 +20,11 @@ const brl = (v: number | null) => (Number(v) || 0).toLocaleString('pt-BR', { sty
 const qtd = (t: unknown) => Number(String(t ?? '').trim().replace(',', '.').match(/^-?(?:\d+(?:\.\d*)?|\.\d+)/)?.[0] ?? 0);
 const MORTA = ['rejeitada', 'erro', 'cancelada', 'denegada', 'inutilizada'];
 const podeEmitir = (n: NotaFiscal | null | undefined) => !n || MORTA.includes(n.status);
+// A prefeitura (ex.: Paulo Afonso) recusa NFS-e sem tomador: a nota de serviço só sai com CPF ou CNPJ válido
+const docServico = (v: string | null | undefined) => {
+  const d = String(v ?? '').replace(/\D/g, '');
+  return cpfValido(d) || cnpjValido(d) ? d : null;
+};
 
 type MaterialOs = { quantidade?: string | number | null; valor?: number | string | null; is_service?: boolean | null };
 type Props = {
@@ -50,17 +56,23 @@ export function NotasDaOs(props: Props) {
 
   const duas = temPecas && temServico && podeEmitir(notaPecas) && podeEmitir(notaServ);
   // Peças em NF-e: o formulário do cliente abre e, quando a NF-e é enviada, a nota de serviço sai em seguida
-  const emitirDuas = async (soServico = false) => {
+  const emitirDuas = async (soServico = false, docNfe?: string) => {
     const d = String(clientCpf ?? '').replace(/\D/g, '');
     const cpf = d.length === 11 || d.length === 14 ? d : null;
+    const docServ = docServico(docNfe) ?? docServico(clientCpf);
     setEmitindo(true);
     const msgs: string[] = [];
     let falhou = false;
     // Uma não depende da outra: se a das peças parar (ex.: conferir item à mão), a de serviço sai mesmo assim
     const passos = [['emitir_nfce', 'Peças'], ['emitir_nfse', 'Serviço']] as const;
     for (const [acao, nome] of soServico ? passos.slice(1) : passos) {
+      if (acao === 'emitir_nfse' && !docServ) {
+        falhou = true;
+        msgs.push(`${nome}: precisa do CPF ou CNPJ do cliente (aba "Só serviço")`);
+        continue;
+      }
       try {
-        const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao, order_id: orderId, cpf });
+        const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao, order_id: orderId, cpf: acao === 'emitir_nfse' ? docServ : cpf });
         msgs.push(`${nome}: ${r.status === 'autorizada' ? 'autorizada' : r.status === 'rejeitada' ? `rejeitada (${r.motivo ?? 'veja abaixo'})` : 'enviada, aguardando'}`);
         if (r.status === 'rejeitada') falhou = true;
       } catch (e) {
@@ -129,7 +141,7 @@ export function NotasDaOs(props: Props) {
         </>
       )}
       {/* Fora das abas: depois que a NF-e sai, a aba "As 2 notas" some, mas a janela e a nota de serviço precisam continuar */}
-      <NovaNfe aberto={nfeAberta} onFechar={() => setNfeAberta(false)} onEnviada={() => { void emitirDuas(true); }}
+      <NovaNfe aberto={nfeAberta} onFechar={() => setNfeAberta(false)} onEnviada={(doc) => { void emitirDuas(true, doc); }}
         orderId={orderId} clientId={props.clientId} clientNome={props.clientNome} clientDoc={clientCpf} />
     </div>
   );
@@ -146,17 +158,18 @@ function NotaServicoOs({ orderId, clientCpf, clientPhone }: { orderId: string; c
   const [cpf, setCpf] = useState(clientCpf ?? '');
   const [enviando, setEnviando] = useState(false);
   useEffect(() => { setCpf(clientCpf ?? ''); }, [clientCpf]);
+  const docOk = !!docServico(cpf);
 
   const recarregar = () => {
     qc.invalidateQueries({ queryKey: ['nota-venda', orderId] });
     qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
   };
   const emitir = async () => {
-    const d = cpf.replace(/\D/g, '');
-    if (d && d.length !== 11 && d.length !== 14) { toast.error('CPF/CNPJ incompleto. Corrija ou deixe em branco.'); return; }
+    const d = docServico(cpf);
+    if (!d) { toast.error('Digite um CPF ou CNPJ válido do cliente: a prefeitura não aceita nota de serviço sem ele.'); return; }
     setEnviando(true);
     try {
-      const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao: 'emitir_nfse', order_id: orderId, cpf: d || null });
+      const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao: 'emitir_nfse', order_id: orderId, cpf: d });
       if (r.status === 'autorizada') toast.success('Nota de serviço autorizada!');
       else if (r.status === 'rejeitada') toast.error(`Nota de serviço rejeitada: ${r.motivo ?? 'veja o motivo abaixo'}`);
       else toast.success('Nota de serviço enviada. Aguardando a prefeitura...');
@@ -230,8 +243,14 @@ function NotaServicoOs({ orderId, clientCpf, clientPhone }: { orderId: string; c
           )}
           {podeEmitir(nota) && (
             <div className="space-y-1.5">
-              <Input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF/CNPJ do cliente (opcional)" className="h-9 text-sm" inputMode="numeric" />
-              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={enviando} onClick={emitir}>
+              <Input value={cpf} onChange={(e) => setCpf(e.target.value)} onBlur={() => { const d = docServico(cpf); if (d) setCpf(fmtCpf(d)); }}
+                placeholder="CPF ou CNPJ do cliente (obrigatório)" className="h-9 text-sm" inputMode="numeric" aria-invalid={!docOk} />
+              {!docOk && (
+                <p className="text-[11px] text-red-500">
+                  {cpf.replace(/\D/g, '') ? 'CPF ou CNPJ inválido. Confira os números.' : 'Obrigatório: a prefeitura não aceita nota de serviço sem o CPF ou CNPJ do cliente.'}
+                </p>
+              )}
+              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={enviando || !docOk} onClick={emitir}>
                 {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wrench className="h-4 w-4" />}
                 {nota && !['cancelada', 'inutilizada'].includes(nota.status) ? 'Corrigir e enviar de novo' : 'Emitir nota de serviço (NFS-e)'}
               </Button>
