@@ -76,7 +76,6 @@ export function ConfigFiscal() {
   const erro = (() => {
     if (ncm && ncm.replace(/\D/g, '').length !== 8) return 'O NCM padrão precisa ter 8 dígitos.';
     if (!/^\d{4}$/.test(cfop)) return 'O CFOP padrão precisa ter 4 dígitos.';
-    if (contador.trim() && ![11, 14].includes(contador.replace(/\D/g, '').length)) return 'CPF/CNPJ do contador incompleto.';
     if (regime === 'normal') {
       const a = num(icms);
       if (a == null || !(a > 0 && a <= 40)) return 'Informe a alíquota de ICMS (ex.: 20,5).';
@@ -100,9 +99,18 @@ export function ConfigFiscal() {
       fiscal_cfop_padrao: cfop,
       fiscal_csosn_padrao: csosn,
       fiscal_origem_padrao: origem,
-      fiscal_auto_formas: auto,
-      ...(contador.trim() || f.fiscal_contador_doc != null ? { fiscal_contador_doc: contador.replace(/\D/g, '') || null } : {}),
     } as Partial<StoreSettings>);
+  };
+
+  // Cada caixa tem o próprio botão de salvar e só grava o que está nela
+  const autoSalvo = formasDaNotaAuto(f);
+  const autoMudou = auto.length !== autoSalvo.length || auto.some((x) => !autoSalvo.includes(x));
+  const salvarAuto = () => { void saveSettings({ fiscal_auto_formas: auto } as Partial<StoreSettings>); };
+  const docContador = contador.replace(/\D/g, '');
+  const contadorOk = !docContador || [11, 14].includes(docContador.length);
+  const salvarContador = () => {
+    if (!contadorOk) return;
+    void saveSettings({ fiscal_contador_doc: docContador || null } as Partial<StoreSettings>);
   };
 
   if (!f.fiscal_ativo) {
@@ -141,22 +149,26 @@ export function ConfigFiscal() {
           {FORMAS_NOTA_AUTO.map((x) => (
             <label key={x.v} className="flex items-center gap-2 rounded border border-white/10 px-2 py-1.5 text-sm text-neutral-200 cursor-pointer">
               <input type="checkbox" className="h-4 w-4 accent-emerald-500" checked={auto.includes(x.v)}
-                onChange={(e) => setAuto((a) => e.target.checked ? [...a, x.v] : a.filter((y) => y !== x.v))} />
+                onChange={(e) => setAuto((a) => e.target.checked ? [...a.filter((y) => y !== x.v), x.v] : a.filter((y) => y !== x.v))} />
               {x.nome}
             </label>
           ))}
         </div>
         <p className="text-[11px] text-neutral-500">
           {auto.length === 0 ? 'Nada marcado: a nota só sai pelo botão "Emitir nota fiscal" na venda, ou em lote em Mais › Notas fiscais.' : 'Venda paga em mais de uma forma: sai nota se qualquer parte for de uma forma marcada.'}
-          {' '}Venda no fiado não emite nota sozinha. Salve no botão "Salvar impostos" abaixo.
+          {' '}Venda no fiado não emite nota sozinha.
         </p>
+        {autoMudou && <p className="text-xs text-amber-400">Alteração ainda não salva.</p>}
+        <Button variant="outline" className="w-full" disabled={saving || !autoMudou} onClick={salvarAuto}>{saving ? 'Salvando...' : 'Salvar nota automática'}</Button>
       </div>
 
       <div id="fiscal-contador" className="scroll-mt-4 transition-shadow border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">
         <p className="text-sm font-semibold text-neutral-200">Contador</p>
         <label className={rotulo}>CPF ou CNPJ do escritório de contabilidade</label>
         <input inputMode="numeric" value={contador} onChange={(e) => setContador(e.target.value)} onBlur={() => setContador(fmtCpf(contador))} placeholder="Opcional" className={campo} />
-        <p className="text-[11px] text-neutral-500">Vai em cada nota como autorizado a baixar o XML direto na SEFAZ. Na Bahia é obrigatório na NF-e: sem contador, o sistema informa o CNPJ da própria SEFAZ-BA. Salve no botão "Salvar impostos".</p>
+        <p className="text-[11px] text-neutral-500">Vai em cada nota como autorizado a baixar o XML direto na SEFAZ. Na Bahia é obrigatório na NF-e: sem contador, o sistema informa o CNPJ da própria SEFAZ-BA.</p>
+        {!contadorOk && <p className="text-xs text-red-400">CPF/CNPJ do contador incompleto.</p>}
+        <Button variant="outline" className="w-full" disabled={saving || !contadorOk} onClick={salvarContador}>{saving ? 'Salvando...' : 'Salvar contador'}</Button>
         <AcessoContador />
       </div>
 
