@@ -60,6 +60,8 @@ export interface Fiado {
   asaas_cobrancas?: { conta: 'servicos' | 'pecas'; valor: number; charge_id?: string; invoice_url: string | null }[] | null;
   notes?: string;
   created_at: string;
+  /** Quem lançou (nome do colaborador ou e-mail do dono); vazio nos fiados de antes de 14/12/2026 */
+  criado_por?: string | null;
   updated_at: string;
   fiado_payments?: FiadoPayment[];
   fiado_messages?: FiadoMessage[];

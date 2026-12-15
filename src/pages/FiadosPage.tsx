@@ -40,6 +40,7 @@ import {
   MoreVertical,
   CreditCard,
   FileText,
+  ChevronRight,
 } from 'lucide-react';
 import { format, differenceInDays, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -110,7 +111,14 @@ function emptyItem(): EmptyItemRow {
   return { desc: '', qty: '1', value: '', inventory_product_id: undefined, servico: false };
 }
 
-export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; onVerTodos?: () => void } = {}) {
+export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: {
+  fiadoId?: string;
+  onVerTodos?: () => void;
+  /** Abre a OS de onde o fiado veio (só passado se a pessoa tem acesso às Ordens). */
+  abrirOS?: (osId: string) => void;
+  /** Abre a nota de balcão de onde o fiado veio (só passado se tem acesso a Vendas). */
+  abrirNota?: (notaId: string) => void;
+} = {}) {
   const { fiados, loading, createFiado, addPayment, updateStatus, deleteFiado, sendReminder, createAsaasCharge, reload } = useFiados();
   const { members: teamMembers } = useTeamMembers();
   const { products: inventoryProducts } = useInventory();
@@ -473,14 +481,40 @@ export default function FiadosPage({ fiadoId, onVerTodos }: { fiadoId?: string; 
                           <span className="text-xs text-muted-foreground">CPF: {fiado.client_cpf}</span>
                         )}
                       </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Lançado{fiado.criado_por && fiado.criado_por !== 'sistema' ? <> por <span className="font-medium text-foreground/80">{fiado.criado_por}</span></> : null} em {format(parseISO(fiado.created_at), 'dd/MM/yyyy', { locale: ptBR })}
+                      </p>
                     </div>
                     <div className="flex flex-col items-end gap-1 flex-shrink-0">
                       <Badge className={`text-xs ${STATUS_COLORS[fiado.status]}`}>
                         {STATUS_LABELS[fiado.status]}
                       </Badge>
-                      <Badge className={`text-xs ${ORIGIN_COLORS[fiado.origin_type]}`}>
-                        {ORIGIN_LABELS[fiado.origin_type]}
-                      </Badge>
+                      {(() => {
+                        // Fiado que veio de uma OS/nota: o selo abre a origem
+                        const abrirOrigem = !fiado.origin_id ? undefined
+                          : fiado.origin_type === 'os' ? abrirOS
+                          : fiado.origin_type === 'balcao' ? abrirNota
+                          : undefined;
+                        if (!abrirOrigem || !fiado.origin_id) {
+                          return (
+                            <Badge className={`text-xs ${ORIGIN_COLORS[fiado.origin_type]}`}>
+                              {ORIGIN_LABELS[fiado.origin_type]}
+                            </Badge>
+                          );
+                        }
+                        const origemId = fiado.origin_id;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => abrirOrigem(origemId)}
+                            title={fiado.origin_type === 'os' ? 'Abrir a OS deste fiado' : 'Abrir a nota deste fiado'}
+                            className={`inline-flex items-center gap-0.5 rounded-md px-2.5 py-0.5 text-xs font-semibold underline-offset-2 hover:underline hover:brightness-110 ${ORIGIN_COLORS[fiado.origin_type]}`}
+                          >
+                            {fiado.origin_type === 'os' ? 'Ver OS' : 'Ver nota'}
+                            <ChevronRight className="h-3 w-3" />
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
 

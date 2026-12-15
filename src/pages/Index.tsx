@@ -602,6 +602,20 @@ Retirada: ${retiradaInfo}`;
   const avisoSiteLigado = lojaOnlineAtiva && !!permissions.balcao;
   const qtdPedidosNovos = useQtdPedidosNovos(avisoSiteLigado);
   const abrirVendaDoSite = (balcaoOrderId: string) => { setInitialBalcaoOrderId(balcaoOrderId); setCurrentView('balcao'); };
+  // Abre uma OS só pelo id (ex.: selo "Ver OS" do fiado). A lista carregada não tem as
+  // OS antigas, então busca no banco quando não acha (RLS limita à loja).
+  const abrirOSPorId = async (osId: string) => {
+    const naLista = orders.find((o) => o.id === osId);
+    if (naLista) { setSelectedOrder(naLista); setCurrentView('details'); return; }
+    const { data, error } = await supabase
+      .from('service_orders')
+      .select('*, checklist_items(*), materials(*), payments(*)')
+      .eq('id', osId)
+      .maybeSingle();
+    if (error || !data) { toast.error('Não achei essa OS (pode ter sido apagada).'); return; }
+    setSelectedOrder(data as unknown as ServiceOrder);
+    setCurrentView('details');
+  };
   const goTo = (v: View) => {
     const a = acessoDe(v);
     if (a === 'sem_permissao') { toast.error('Você não tem acesso a esta tela.'); return; }
@@ -869,7 +883,15 @@ Retirada: ${retiradaInfo}`;
 
         {currentView === 'boletos' && <BoletosPage />}
 
-        {currentView === 'fiados' && <FiadosPage key={fiadoFoco ?? 'todos'} fiadoId={fiadoFoco} onVerTodos={() => setFiadoFoco(undefined)} />}
+        {currentView === 'fiados' && (
+          <FiadosPage
+            key={fiadoFoco ?? 'todos'}
+            fiadoId={fiadoFoco}
+            onVerTodos={() => setFiadoFoco(undefined)}
+            abrirOS={acessoDe('orders') === 'ok' ? abrirOSPorId : undefined}
+            abrirNota={acessoDe('balcao') === 'ok' ? abrirVendaDoSite : undefined}
+          />
+        )}
 
         {currentView === 'pagar-equipe' && <PagamentosEquipe />}
 
