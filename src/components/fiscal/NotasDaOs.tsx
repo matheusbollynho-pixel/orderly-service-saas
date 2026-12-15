@@ -231,7 +231,7 @@ function NotaServicoOs({ orderId, clientCpf, clientPhone }: { orderId: string; c
           {podeEmitir(nota) && (
             <div className="space-y-1.5">
               <Input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF/CNPJ do cliente (opcional)" className="h-9 text-sm" inputMode="numeric" />
-              <Button type="button" variant="outline" className="w-full h-9 gap-1.5 text-sm" disabled={enviando} onClick={emitir}>
+              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={enviando} onClick={emitir}>
                 {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wrench className="h-4 w-4" />}
                 {nota && !['cancelada', 'inutilizada'].includes(nota.status) ? 'Corrigir e enviar de novo' : 'Emitir nota de serviço (NFS-e)'}
               </Button>
