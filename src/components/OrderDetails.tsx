@@ -534,6 +534,17 @@ export function OrderDetails({
     .map((id) => teamMembers.find((m) => m.id === id)?.name || 'Colaborador removido')
     .join(', ');
   const totalSettled = totalPaid + totalDiscount;
+
+  // Fiados desta OS: aparecem na lista de Pagamentos com "Lançado por" (o fiado não é um pagamento)
+  const [fiadosDaOS, setFiadosDaOS] = useState<{ id: string; original_amount: number; status: string; criado_por: string | null; created_at: string }[]>([]);
+  const [versaoFiados, setVersaoFiados] = useState(0);
+  useEffect(() => {
+    let ativo = true;
+    supabase.from('fiados').select('id, original_amount, status, criado_por, created_at')
+      .eq('origin_type', 'os').eq('origin_id', order.id).order('created_at')
+      .then(({ data }) => { if (ativo) setFiadosDaOS((data as typeof fiadosDaOS) || []); });
+    return () => { ativo = false; };
+  }, [order.id, versaoFiados]);
   const temFiado = canAccessPlano('fiados');
   const pending = Math.max(totalOS - totalSettled, 0);
 
@@ -752,6 +763,7 @@ export function OrderDetails({
     setFiadoNotes('');
     setFiadoInterestRate('2');
     onStatusChange('concluida_entregue');
+    setVersaoFiados((v) => v + 1);
     toast.success('Fiado registrado! OS marcada como concluída e entregue.');
   };
 
@@ -2115,7 +2127,7 @@ const renderDeliverySection = () => {
           </div>
 
           <div className="space-y-2">
-            {(order.payments || []).length === 0 ? (
+            {(order.payments || []).length === 0 && fiadosDaOS.length === 0 ? (
               <p className="text-sm text-muted-foreground">Nenhum pagamento registrado.</p>
             ) : (
               <div className="space-y-2">
@@ -2141,6 +2153,12 @@ const renderDeliverySection = () => {
                         <Undo2 className="h-4 w-4 mr-1" /> Estornar
                       </Button>
                     )}
+                  </div>
+                ))}
+                {fiadosDaOS.map((f) => (
+                  <div key={f.id} className="text-sm">
+                    <p className="font-medium">R$ {Number(f.original_amount || 0).toFixed(2)} <span className="text-muted-foreground">• Fiado{f.status === 'pago' ? ' (quitado)' : ''}</span></p>
+                    <p className="text-xs text-muted-foreground">Lançado por: {f.criado_por && f.criado_por !== 'sistema' ? f.criado_por : 'Não informado'} · {new Date(f.created_at).toLocaleDateString('pt-BR')}</p>
                   </div>
                 ))}
               </div>

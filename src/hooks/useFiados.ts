@@ -163,10 +163,15 @@ export function useFiados() {
     // Quando origem é OS: registra em payments (trigger cria cash_flow automaticamente)
     // Quando origem é balcão/manual: insere no cash_flow direto
     if (fiado.origin_type === 'os' && fiado.origin_id) {
+      // "Recebido por" da tela de Fiado (nome) vira o recebedor do pagamento na OS (id do colaborador)
+      const { data: recebedor } = received_by
+        ? await supabase.from('staff_members').select('id').eq('store_id', storeId!).eq('name', received_by).limit(1).maybeSingle()
+        : { data: null };
       // Registra o valor parcial ou total pago na OS (trigger cria cash_flow)
       const { error: payErr } = await supabase.from('payments').insert({
         store_id: storeId!,
         order_id: fiado.origin_id,
+        finalized_by_staff_id: (recebedor as { id?: string } | null)?.id ?? null,
         amount,
         discount_amount: 0,
         method,
