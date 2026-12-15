@@ -1,11 +1,13 @@
 // Nota fiscal › "Conferir dados fiscais": sugere os dados fiscais dos itens DIGITADOS À MÃO (sem produto no estoque).
 // Ordem de onde vem cada campo (nada é gravado aqui; quem vende confere e grava com fiscal_itens_avulsos_conferir):
 //  - já conferido antes pela loja (memória) → usa como está;
-//  - NCM e unidade: produtos PARECIDOS da própria loja (fiscal_parecidos); depois o que OUTRAS LOJAS conferiram
-//    (fiscal_outras_lojas: 2+ lojas concordando, só NCM e unidade, sem texto de outra loja); se nada disso, a IA escolhe.
+//  - NCM e unidade: o que OUTRAS LOJAS conferiram (fiscal_outras_lojas: 2+ lojas concordando, só NCM e unidade, sem
+//    texto de outra loja); se não, a IA escolhe, com o NCM dos produtos PARECIDOS da loja (fiscal_parecidos) só como
+//    pista: o estoque pode ter código errado. Parecido vale direto só quando a IA não roda (desligada, sem limite, falhou).
 //    A IA só serve se o código existir na tabela NCM oficial; descrição vaga = "nao_sei" (fica para escolher à mão).
-//    A IA responde em 2 etapas: 1ª sugere o código; 2ª escolhe o subitem só entre os códigos oficiais da posição
-//    sugerida, lendo o texto oficial (o subitem de memória errava: pneu de moto saía como pneu de ônibus).
+//    A IA responde em 2 etapas: 1ª sugere o código; 2ª escolhe só entre os códigos oficiais das posições sugeridas
+//    (e da posição do parecido), lendo o texto oficial (de memória errava: pneu de moto saía como pneu de ônibus).
+//    Item que a 2ª etapa não confirma fica sem NCM.
 //  - CEST: tabela oficial do Convênio ICMS 142/18 pelo NCM (sem IA). Ter CEST não quer dizer que tem ST.
 //  - CSOSN, CFOP e origem: o padrão da loja (como ela já emite). A IA não decide regra de imposto.
 // POST { descricoes: string[] } com o login do usuário.
@@ -57,7 +59,7 @@ Regras:
 - Serviço (mão de obra, instalação, revisão, frete): "nao_sei" (serviço não vai na nota de mercadoria).
 - Parte de moto que não tem posição própria na tabela costuma ser 8714.10.00 (partes e acessórios de motocicletas); parte de carro, 8708. Peça com posição própria (pneu, câmara, bateria, vela, lâmpada, óleo, rolamento, corrente, parafuso...) vai na posição dela.
 - "loja.atende" diz se a loja trabalha só com motos, só com carros ou com os dois. Quando a descrição não diz o veículo e a loja é só de um tipo, a peça é desse tipo. Se a descrição diz outro veículo, vale a descrição.
-- "sugestao_da_loja" é o NCM que produtos parecidos do estoque da loja usam; confira se combina com a descrição antes de usar.
+- "sugestao_da_loja" é o NCM que produtos parecidos do estoque da loja usam. O estoque pode ter código errado (ex.: difusor de ar com código de cola): só use se o código descreve este item; se não descreve, ignore.
 - unidade: UN (unidade), PC (peça), JG (jogo), KT (kit), PAR (par), CJ (conjunto), CX (caixa), L (litro), ML, KG, G, M (metro). Na dúvida, UN. Gasolina/óleo a granel: L.
 - motivo: no máximo 12 palavras, em português, dizendo o que o item é (ex.: "pastilha de freio de moto: parte de motocicleta").
 Responda um item por "i" recebido.`
@@ -123,24 +125,23 @@ Deno.serve(async (req) => {
     const atende = ({ moto: 'só motos', carro: 'só carros', ambos: 'motos e carros' } as Record<string, string>)[String(cfg?.vehicle_type ?? '')] ?? null
     const faltam = descricoes.filter((d) => !memoria.has(d))
 
-    // Produtos parecidos da loja (forte = 3+ produtos e 60%+ dos parecidos no mesmo NCM)
+    // Produtos parecidos da loja: só PISTA para a IA e opção na tela. O estoque pode ter NCM errado (na Rei, difusor de
+    // ar estava com código de cola e amortecedor de tampa com código de detergente): copiar direto espalhava o erro.
     const parecidos = new Map<string, Parecido>()
     if (faltam.length) {
       const { data: par } = await admin.rpc('fiscal_parecidos', { p_store_id: loja, p_descricoes: faltam })
       for (const p of (par ?? []) as Parecido[]) parecidos.set(p.descricao, p)
     }
-    const forte = (p?: Parecido) => !!p && p.votos >= 3 && Number(p.parcela) >= 0.6
 
-    // O que outras lojas conferiram (só para o que não tem parecido forte na própria loja)
+    // O que outras lojas conferiram (gente conferiu, 2+ lojas concordando)
     const outras = new Map<string, OutraLoja>()
-    const semForte = faltam.filter((d) => !forte(parecidos.get(d)))
-    if (semForte.length) {
-      const { data: ol } = await admin.rpc('fiscal_outras_lojas', { p_store_id: loja, p_descricoes: semForte })
+    if (faltam.length) {
+      const { data: ol } = await admin.rpc('fiscal_outras_lojas', { p_store_id: loja, p_descricoes: faltam })
       for (const o of (ol ?? []) as OutraLoja[]) outras.set(o.descricao, o)
     }
-    const paraIa = semForte.filter((d) => !outras.has(d))
+    const paraIa = faltam.filter((d) => !outras.has(d))
 
-    // IA: só o que não tem memória nem parecido forte
+    // IA: o que não tem memória nem conferência de outras lojas
     const daIa = new Map<string, { ncm: string; unidade: string; motivo: string; opcoes: string[] }>()
     let ia: 'ok' | 'nao_precisou' | 'desligada' | 'sem_limite' | 'sem_plano' | 'falhou' = 'nao_precisou'
     if (paraIa.length) {
@@ -199,56 +200,64 @@ Deno.serve(async (req) => {
 
     // 2ª etapa: confere o subitem dentro dos códigos OFICIAIS da posição (4 dígitos) que a IA sugeriu.
     // Item que a conferência não confirma fica sem NCM da IA (a pessoa escolhe). Se a chamada falhar, fica a 1ª resposta.
+    // Entra também a posição do produto parecido da loja: se o texto oficial descreve o item, a IA pode escolhê-lo.
+    // Todo item da IA passa por aqui; sem lista de códigos oficiais = não confirmado (fica sem NCM, a pessoa escolhe).
     if (ia === 'ok' && daIa.size) {
       const posicoes = new Map<string, string[]>()
       for (const [d, a] of daIa) {
-        const ps = [...new Set([a.ncm, ...a.opcoes].filter((n) => n.length === 8).map((n) => n.slice(0, 4)))]
-        if (ps.length) posicoes.set(d, ps)
+        const ps = [...new Set([a.ncm, ...a.opcoes, parecidos.get(d)?.ncm ?? ''].filter((n) => n.length === 8).map((n) => n.slice(0, 4)))].slice(0, 4)
+        posicoes.set(d, ps)
       }
-      const todas = [...new Set([...posicoes.values()].flat())].slice(0, 15)
+      const todas = [...new Set([...posicoes.values()].flat())]
       const porPosicao = new Map<string, { ncm: string; descricao: string }[]>()
       await Promise.all(todas.map(async (p) => {
         const { data } = await admin.from('ncm_oficial').select('codigo, descricao_completa').like('codigo', `${p}%`).order('codigo').limit(150)
         porPosicao.set(p, ((data ?? []) as { codigo: string; descricao_completa: string }[])
-          .filter((o) => o.codigo.length === 8).map((o) => ({ ncm: o.codigo, descricao: o.descricao_completa.slice(-220) })))
+          .filter((o) => o.codigo.length === 8).map((o) => ({ ncm: o.codigo, descricao: o.descricao_completa.slice(-200) })))
       }))
-      const lista = [...posicoes.entries()]
-        .map(([d, ps]) => ({ d, codigos: ps.flatMap((p) => porPosicao.get(p) ?? []) }))
-        .filter((x) => x.codigos.length)
-      if (lista.length) {
+      const lista = [...posicoes.entries()].map(([d, ps]) => ({ d, codigos: ps.flatMap((p) => porPosicao.get(p) ?? []) }))
+      const respondidos = new Set<string>()
+      // Lotes de 8 itens em paralelo: a lista oficial de cada item é grande (até 4 posições)
+      const lotes: (typeof lista)[] = []
+      const comCodigos = lista.filter((x) => x.codigos.length)
+      for (let k = 0; k < comCodigos.length; k += 8) lotes.push(comCodigos.slice(k, k + 8))
+      let falhouAlgum = false
+      await Promise.all(lotes.map(async (lote) => {
         try {
           const r = await claude.messages.parse({
             model: MODELO,
-            max_tokens: 4000,
+            max_tokens: 3000,
             output_config: { format: zodOutputFormat(Conferida), effort: 'low' },
             system: INSTRUCOES_CONFERIR,
-            messages: [{ role: 'user', content: `DADOS (JSON):\n${JSON.stringify({ loja_atende: atende, itens: lista.map((x, i) => ({ i, descricao: x.d, codigos_oficiais: x.codigos })) })}` }],
+            messages: [{ role: 'user', content: `DADOS (JSON):\n${JSON.stringify({ loja_atende: atende, itens: lote.map((x, i) => ({ i, descricao: x.d, codigos_oficiais: x.codigos })) })}` }],
           })
           await logAiUsage(admin, loja, 'fiscal-sugerir-itens', { model: MODELO, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens })
           if (r.stop_reason === 'refusal' || r.stop_reason === 'max_tokens' || !r.parsed_output) {
             console.error('fiscal-sugerir-itens: conferência sem resposta utilizável', r.stop_reason)
-          } else {
-            const respondidos = new Set<string>()
-            for (const x of r.parsed_output.itens) {
-              const item = lista[x.i]
-              if (!item || respondidos.has(item.d)) continue
-              respondidos.add(item.d)
-              const validos = new Set(item.codigos.map((c) => c.ncm))
-              const n = x.ncm.replace(/\D/g, '')
-              const ok = validos.has(n)
-              const antes = daIa.get(item.d)!
-              daIa.set(item.d, {
-                ncm: ok ? n : '', unidade: antes.unidade, motivo: ok ? x.motivo.slice(0, 120) : antes.motivo,
-                opcoes: [...new Set(x.opcoes.map((o) => o.replace(/\D/g, '')).filter((o) => validos.has(o) && o !== n))].slice(0, 4),
-              })
-            }
-            // Mandado para conferir e sem resposta: não confirma o código de memória
-            for (const x of lista) if (!respondidos.has(x.d)) daIa.set(x.d, { ...daIa.get(x.d)!, ncm: '', opcoes: [] })
+            falhouAlgum = true
+            return
+          }
+          for (const x of r.parsed_output.itens) {
+            const item = lote[x.i]
+            if (!item || respondidos.has(item.d)) continue
+            respondidos.add(item.d)
+            const validos = new Set(item.codigos.map((c) => c.ncm))
+            const n = x.ncm.replace(/\D/g, '')
+            const ok = validos.has(n)
+            const antes = daIa.get(item.d)!
+            daIa.set(item.d, {
+              ncm: ok ? n : '', unidade: antes.unidade, motivo: ok ? x.motivo.slice(0, 120) : antes.motivo,
+              opcoes: [...new Set(x.opcoes.map((o) => o.replace(/\D/g, '')).filter((o) => validos.has(o) && o !== n))].slice(0, 4),
+            })
           }
         } catch (e) {
+          falhouAlgum = true
           console.error('fiscal-sugerir-itens: erro na conferência', e instanceof Anthropic.APIError ? `${e.status} ${e.message}` : e)
         }
-      }
+      }))
+      if (falhouAlgum) console.error('fiscal-sugerir-itens: parte da conferência falhou; esses itens ficam sem NCM da IA')
+      // Não conferido (sem posição oficial, lote que falhou ou item sem resposta): não confirma o código de memória
+      for (const x of lista) if (!respondidos.has(x.d)) daIa.set(x.d, { ...daIa.get(x.d)!, ncm: '', opcoes: [] })
     }
 
     // Só vale NCM que existe na tabela oficial
@@ -277,11 +286,12 @@ Deno.serve(async (req) => {
       const a = daIa.get(d)
       const txtParecido = p ? `igual a "${p.exemplo.slice(0, 60)}" (${p.votos} produto${p.votos > 1 ? 's' : ''} parecido${p.votos > 1 ? 's' : ''} da loja)` : null
       const ol = outras.get(d)
-      if (p && forte(p)) escolha.set(d, { ncm: p.ncm, unidade: p.unidade, fonte: 'parecido', motivo: txtParecido })
-      else if (ol && descNcm.has(ol.ncm)) escolha.set(d, { ncm: ol.ncm, unidade: ol.unidade, fonte: 'outras_lojas', motivo: `${ol.lojas} lojas conferiram esse código para item parecido` })
+      if (ol && descNcm.has(ol.ncm)) escolha.set(d, { ncm: ol.ncm, unidade: ol.unidade, fonte: 'outras_lojas', motivo: `${ol.lojas} lojas conferiram esse código para item parecido` })
       else if (a && descNcm.has(a.ncm)) escolha.set(d, { ncm: a.ncm, unidade: a.unidade, fonte: 'ia', motivo: a.motivo })
-      else if (p) escolha.set(d, { ncm: p.ncm, unidade: p.unidade, fonte: 'parecido', motivo: txtParecido })
-      else escolha.set(d, { ncm: null, unidade: a?.unidade ?? 'UN', fonte: null, motivo: null })
+      // Parecido da loja só vale direto quando a IA não rodou (desligada, sem limite, falhou). Com a IA rodando e sem
+      // código confirmado, ele aparece só como opção (ncm_opcoes) para a pessoa ler e escolher.
+      else if (p && ia !== 'ok' && descNcm.has(p.ncm)) escolha.set(d, { ncm: p.ncm, unidade: p.unidade, fonte: 'parecido', motivo: txtParecido })
+      else escolha.set(d, { ncm: null, unidade: a?.unidade ?? p?.unidade ?? 'UN', fonte: null, motivo: null })
     }
 
     // CEST pela tabela oficial (prefixo mais longo). Mais de um possível = a pessoa escolhe.
