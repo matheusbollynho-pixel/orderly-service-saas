@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { buscarCep, buscarCnpj, enderecoEmLinha } from '@/lib/cnpj';
 import { ErroConferirFiscal, chamarFiscal } from '@/lib/fiscal';
+import { EVENTO_NOTA_EMITIDA } from './ConferirItensFiscais';
 import { fmtCpf } from '@/lib/precoCliente';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -52,6 +53,7 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
   const [enviando, setEnviando] = useState(false);
   const set = (c: keyof Dest, v: string) => setD((x) => ({ ...x, [c]: v }));
   const numeroRef = useRef<HTMLInputElement>(null);
+  const esperandoConferencia = useRef(false);
   // CEP com 8 números: preenche rua, bairro, cidade, UF e código IBGE (ViaCEP) e leva o cursor para o Número.
   // CEP de cidade pequena vem sem rua e bairro: aí fica o que já estava digitado.
   const mudarCep = async (v: string) => {
@@ -70,6 +72,7 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
   // Abre já com o que o cadastro do cliente tiver
   useEffect(() => {
     if (!aberto) return;
+    esperandoConferencia.current = false;
     setD({ ...DEST_VAZIO, documento: fmtCpf(clientDoc ?? ''), nome: clientNome ?? '' });
     setObs(''); setItens([{ descricao: '', quantidade: '1', valor: '' }]); setDesconto('');
     if (!clientId) return;
@@ -125,25 +128,47 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
       if (r.status === 'autorizada') toast.success(`NF-e nº ${r.numero ?? ''} autorizada!`);
       else if (r.status === 'rejeitada') toast.error(`NF-e recusada: ${r.motivo ?? 'veja no painel de notas'}`);
       else toast.success('NF-e enviada. Aguardando a SEFAZ...');
-      // Guarda os dados no cadastro do cliente para a próxima vez
-      if (clientId && salvarNoCadastro) {
-        const { error } = await db.from('clients').update({
-          razao_social: d.nome.trim() || null, ie: dig(d.ie) || (/isento/i.test(d.ie) ? 'ISENTO' : null), ie_indicador: d.ieIndicador || null,
-          cep: dig(d.cep) || null, logradouro: d.logradouro.trim() || null, numero: d.numero.trim() || null, complemento: d.complemento.trim() || null,
-          bairro: d.bairro.trim() || null, cidade_ibge: dig(d.cidadeIbge) || null, cidade: d.cidade.trim() || null, state: d.uf.trim().toUpperCase() || null,
-          endereco: enderecoEmLinha({ logradouro: d.logradouro, numero: d.numero, complemento: d.complemento, bairro: d.bairro }) || null,
-        }).eq('id', clientId);
-        if (error) toast.warning('A nota foi enviada, mas não consegui salvar os dados no cadastro do cliente.');
-      }
-      qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
-      if (balcaoOrderId || orderId) qc.invalidateQueries({ queryKey: ['nota-venda', balcaoOrderId ?? orderId] });
-      onFechar();
+      await salvarCliente();
+      concluir();
     } catch (e) {
-      if (!(e instanceof ErroConferirFiscal)) toast.error((e as Error).message); // conferência: a janela já abriu
+      if (e instanceof ErroConferirFiscal) {
+        // A conferência de itens digitados à mão abriu e é ela que emite: quando a nota sair, esta janela fecha sozinha
+        esperandoConferencia.current = true;
+        await salvarCliente();
+      } else toast.error((e as Error).message);
     } finally {
       setEnviando(false);
     }
   };
+
+  // Guarda os dados no cadastro do cliente para a próxima vez
+  const salvarCliente = async () => {
+    if (!clientId || !salvarNoCadastro) return;
+    const { error } = await db.from('clients').update({
+      razao_social: d.nome.trim() || null, ie: dig(d.ie) || (/isento/i.test(d.ie) ? 'ISENTO' : null), ie_indicador: d.ieIndicador || null,
+      cep: dig(d.cep) || null, logradouro: d.logradouro.trim() || null, numero: d.numero.trim() || null, complemento: d.complemento.trim() || null,
+      bairro: d.bairro.trim() || null, cidade_ibge: dig(d.cidadeIbge) || null, cidade: d.cidade.trim() || null, state: d.uf.trim().toUpperCase() || null,
+      endereco: enderecoEmLinha({ logradouro: d.logradouro, numero: d.numero, complemento: d.complemento, bairro: d.bairro }) || null,
+    }).eq('id', clientId);
+    if (error) toast.warning('Não consegui salvar os dados no cadastro do cliente.');
+  };
+  const concluir = () => {
+    esperandoConferencia.current = false;
+    qc.invalidateQueries({ queryKey: ['notas-fiscais'] });
+    if (balcaoOrderId || orderId) qc.invalidateQueries({ queryKey: ['nota-venda', balcaoOrderId ?? orderId] });
+    onFechar();
+  };
+  const concluirRef = useRef(concluir);
+  concluirRef.current = concluir;
+  // A nota saiu pela conferência: fecha esta janela
+  useEffect(() => {
+    const ouvir = (ev: Event) => {
+      const det = (ev as CustomEvent<{ acao?: string }>).detail;
+      if (aberto && esperandoConferencia.current && det?.acao === 'emitir_nfe') concluirRef.current();
+    };
+    window.addEventListener(EVENTO_NOTA_EMITIDA, ouvir);
+    return () => window.removeEventListener(EVENTO_NOTA_EMITIDA, ouvir);
+  }, [aberto]);
 
   const ehCnpj = dig(d.documento).length === 14;
 

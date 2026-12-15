@@ -1,7 +1,8 @@
 // "Conferir dados fiscais": abre sozinha quando a nota fiscal parou porque tem item DIGITADO À MÃO (sem produto
 // no estoque) que a loja nunca conferiu. Vale para qualquer tela que emite (venda, OS, fiado, NF-e, nota automática).
-// Os campos já vêm sugeridos (fiscal-sugerir-itens): NCM/unidade pelos produtos parecidos da loja ou pela IA,
-// CEST pela tabela oficial e CSOSN/CFOP/origem pelo padrão da loja. Quem vende confere, grava e a nota sai de novo.
+// A janela abre VAZIA (NCM, unidade e CEST em branco; CSOSN/CFOP/origem com o padrão da loja). Nada é preenchido
+// sozinho: quem quiser ajuda aperta "Preencher com IA" (assistente, fiscal-sugerir-itens: NCM/unidade pela IA ou por
+// outras lojas, CEST pela tabela oficial) e confere. Ou escolhe o NCM à mão. Grava e a nota sai de novo.
 // Da próxima vez, a mesma descrição já vem conferida (não pergunta de novo).
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -68,11 +69,30 @@ const FONTE: Record<NonNullable<Linha['fonte']>, string> = {
   manual: 'escolhido agora',
 };
 const AVISO_IA: Record<string, string> = {
-  desligada: 'A IA de dados fiscais está desligada (Configurações › IAs): a sugestão veio só dos produtos parecidos da loja.',
-  sem_limite: 'O limite de IA do mês acabou: a sugestão veio só dos produtos parecidos da loja.',
-  sem_plano: 'O plano da loja não tem IA: a sugestão veio só dos produtos parecidos da loja.',
-  falhou: 'A IA não respondeu agora: escolha o NCM dos itens sem sugestão.',
+  desligada: 'A IA de dados fiscais está desligada (Configurações › IAs): a sugestão veio só dos produtos parecidos da loja. Confira com atenção.',
+  sem_limite: 'O limite de IA do mês acabou: a sugestão veio só dos produtos parecidos da loja. Confira com atenção.',
+  sem_plano: 'O plano da loja não tem IA: a sugestão veio só dos produtos parecidos da loja. Confira com atenção.',
+  falhou: 'A IA não respondeu agora: escolha o NCM à mão ou tente de novo.',
 };
+/** Disparado na window quando a nota sai depois da conferência (detail: { acao, status }) */
+export const EVENTO_NOTA_EMITIDA = 'fiscal-nota-emitida-apos-conferencia';
+type Padrao = { csosn: string; cfop: string; origem: number };
+const PADRAO_FIXO: Padrao = { csosn: '102', cfop: '5102', origem: 0 };
+const linhaVazia = (descricao: string, p: Padrao): Linha => ({
+  descricao, ncm: null, ncm_descricao: null, ncm_opcoes: [], fonte: null, motivo: null, unidade: 'UN',
+  cest: null, cest_opcoes: [], csosn: p.csosn, cfop: p.cfop, origem: p.origem,
+});
+/** CSOSN/CFOP/origem que a loja já usa (Configurações › Nota fiscal). Não é IA. */
+async function padraoDaLoja(): Promise<Padrao> {
+  const { data: loja } = await db.rpc('get_my_store_id');
+  if (!loja) return PADRAO_FIXO;
+  const { data } = await db.from('store_settings').select('fiscal_csosn_padrao, fiscal_cfop_padrao, fiscal_origem_padrao').eq('id', loja).maybeSingle();
+  return {
+    csosn: String(data?.fiscal_csosn_padrao ?? PADRAO_FIXO.csosn),
+    cfop: String(data?.fiscal_cfop_padrao ?? PADRAO_FIXO.cfop),
+    origem: Number(data?.fiscal_origem_padrao ?? PADRAO_FIXO.origem),
+  };
+}
 const fmtCest = (c: string | null) => (c && c.length === 7 ? `${c.slice(0, 2)}.${c.slice(2, 5)}.${c.slice(5)}` : '');
 const resumo = (s: string | null) => (s ?? '').split(' › ').slice(-2).join(' › ');
 
@@ -86,33 +106,47 @@ export function ConferenciaFiscalHost() {
   const [avisoIa, setAvisoIa] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [buscandoPara, setBuscandoPara] = useState<number | null>(null);
+  const [iaRodando, setIaRodando] = useState(false);
+  const [iaUsada, setIaUsada] = useState(false);
 
+  // Abre vazia: só o padrão da loja em CSOSN/CFOP/origem. A IA roda só no botão "Preencher com IA".
   useEffect(() => {
     registrarConferenciaFiscal((descricoes, c) => {
       setCorpo(c);
       setAberto(true);
       setAvisoIa(null);
+      setIaUsada(false);
       setLinhas([]);
       setCarregando(true);
-      supabase.functions.invoke('fiscal-sugerir-itens', { body: { descricoes } })
-        .then(({ data, error }) => {
-          if (error || data?.error) throw new Error(data?.error ?? error?.message);
-          setLinhas((data.itens ?? []) as Linha[]);
-          setAvisoIa(AVISO_IA[data.ia as string] ?? null);
-        })
-        .catch((e) => {
-          toast.error(`Não consegui buscar as sugestões: ${(e as Error).message}. Escolha o NCM à mão.`);
-          setLinhas(descricoes.map((d) => ({
-            descricao: d, ncm: null, ncm_descricao: null, fonte: null, motivo: null, unidade: 'UN',
-            cest: null, cest_opcoes: [], csosn: '102', cfop: '5102', origem: 0,
-          })));
-        })
+      padraoDaLoja()
+        .catch(() => PADRAO_FIXO)
+        .then((p) => setLinhas(descricoes.map((d) => linhaVazia(d, p))))
         .finally(() => setCarregando(false));
     });
     return () => registrarConferenciaFiscal(null);
   }, []);
 
   const mudar = (i: number, parte: Partial<Linha>) => setLinhas((ls) => ls.map((l, j) => (j === i ? { ...l, ...parte } : l)));
+
+  // Assistente: sugere NCM, unidade e CEST. Não mexe no que a pessoa já escolheu à mão.
+  const preencherComIa = async () => {
+    const alvo = linhas.filter((l) => l.fonte !== 'manual').map((l) => l.descricao);
+    if (!alvo.length) { toast.info('Todos os itens já têm NCM escolhido à mão.'); return; }
+    setIaRodando(true);
+    setAvisoIa(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('fiscal-sugerir-itens', { body: { descricoes: alvo } });
+      if (error || data?.error) throw new Error(data?.error ?? error?.message);
+      const porDescricao = new Map(((data.itens ?? []) as Linha[]).map((x) => [x.descricao, x]));
+      setLinhas((ls) => ls.map((l) => (l.fonte === 'manual' ? l : porDescricao.get(l.descricao) ?? l)));
+      setAvisoIa(AVISO_IA[data.ia as string] ?? null);
+      setIaUsada(true);
+    } catch (e) {
+      toast.error(`O assistente não respondeu: ${(e as Error).message}. Escolha o NCM à mão ou tente de novo.`);
+    } finally {
+      setIaRodando(false);
+    }
+  };
 
   // NCM escolhido à mão: busca a descrição oficial e os CEST possíveis desse NCM
   const escolherNcm = async (i: number, codigo: string) => {
@@ -153,6 +187,8 @@ export function ConferenciaFiscalHost() {
       toast.success('Dados fiscais conferidos. Emitindo a nota...');
       try {
         const r = await chamarFiscal<{ status?: string; motivo?: string | null; pulou?: string }>(corpo);
+        // Avisa quem abriu a emissão (ex.: o formulário da NF-e) que a nota saiu, para ele fechar
+        if (r.status) window.dispatchEvent(new CustomEvent(EVENTO_NOTA_EMITIDA, { detail: { acao: corpo.acao, status: r.status } }));
         if (r.status === 'autorizada') toast.success('Nota fiscal autorizada!');
         else if (r.status === 'rejeitada') toast.error(`Nota rejeitada: ${r.motivo ?? 'veja o motivo na nota'}`);
         else if (r.status) toast.success('Nota enviada. Aguardando a SEFAZ...');
@@ -178,9 +214,23 @@ export function ConferenciaFiscalHost() {
             Confira antes da nota sair. A loja só confere uma vez: da próxima vez a mesma descrição já vem pronta.
           </p>
           {carregando ? (
-            <p className="flex items-center gap-2 text-sm text-muted-foreground py-6 justify-center"><Loader2 className="h-4 w-4 animate-spin" /> Buscando sugestões…</p>
+            <p className="flex items-center gap-2 text-sm text-muted-foreground py-6 justify-center"><Loader2 className="h-4 w-4 animate-spin" /> Abrindo…</p>
           ) : (
             <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 p-2.5">
+                <div className="flex-1 min-w-0 text-xs">
+                  <p className="font-semibold flex items-center gap-1"><Sparkles className="h-3.5 w-3.5 text-primary" /> Assistente fiscal (IA)</p>
+                  <p className="text-muted-foreground">
+                    {iaUsada
+                      ? 'Preenchido pelo assistente. Confira cada item antes de salvar: a IA pode errar.'
+                      : 'Sugere NCM, unidade e CEST de cada item. Você confere antes de salvar.'}
+                  </p>
+                </div>
+                <Button type="button" size="sm" className="gap-1.5 shrink-0" disabled={iaRodando || salvando} onClick={preencherComIa}>
+                  {iaRodando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {iaRodando ? 'Preenchendo…' : iaUsada ? 'Preencher de novo' : 'Preencher com IA'}
+                </Button>
+              </div>
               {avisoIa && <p className="rounded-md bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-600">{avisoIa}</p>}
               {linhas.map((l, i) => (
                 <div key={l.descricao} className="rounded-lg border border-border p-3 space-y-2">
@@ -200,7 +250,10 @@ export function ConferenciaFiscalHost() {
                         )}
                       </div>
                     ) : (
-                      <p className="text-sm text-amber-600 flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" /> Sem sugestão: escolha o NCM.</p>
+                      <p className="text-sm text-amber-600 flex items-center gap-1">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        {iaUsada ? 'O assistente não teve certeza: escolha o NCM.' : 'Escolha o NCM ou use "Preencher com IA".'}
+                      </p>
                     )}
                     {!!l.ncm_opcoes?.length && (
                       <div className="space-y-1">
@@ -280,7 +333,7 @@ export function ConferenciaFiscalHost() {
           )}
           <div className="flex flex-col-reverse sm:flex-row gap-2 pt-1">
             <Button type="button" variant="outline" className="sm:flex-1" disabled={salvando} onClick={() => setAberto(false)}>Agora não</Button>
-            <Button type="button" className="sm:flex-1 gap-1.5" disabled={carregando || salvando || !!faltaNcm || !linhas.length} onClick={salvarEEmitir}>
+            <Button type="button" className="sm:flex-1 gap-1.5" disabled={carregando || salvando || iaRodando || !!faltaNcm || !linhas.length} onClick={salvarEEmitir}>
               {salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
               {faltaNcm ? `Falta NCM em ${faltaNcm} ${faltaNcm === 1 ? 'item' : 'itens'}` : 'Salvar e emitir a nota'}
             </Button>
