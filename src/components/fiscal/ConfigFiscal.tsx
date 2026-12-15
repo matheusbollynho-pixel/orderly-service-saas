@@ -159,7 +159,7 @@ export function ConfigFiscal() {
           {' '}Venda no fiado não emite nota sozinha.
         </p>
         {autoMudou && <p className="text-xs text-amber-400">Alteração ainda não salva.</p>}
-        <Button variant="outline" className="w-full" disabled={saving || !autoMudou} onClick={salvarAuto}>{saving ? 'Salvando...' : 'Salvar nota automática'}</Button>
+        <Button className="w-full" disabled={saving || !autoMudou} onClick={salvarAuto}>{saving ? 'Salvando...' : 'Salvar nota automática'}</Button>
       </div>
 
       <div id="fiscal-contador" className="scroll-mt-4 transition-shadow border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">
@@ -168,7 +168,7 @@ export function ConfigFiscal() {
         <input inputMode="numeric" value={contador} onChange={(e) => setContador(e.target.value)} onBlur={() => setContador(fmtCpf(contador))} placeholder="Opcional" className={campo} />
         <p className="text-[11px] text-neutral-500">Vai em cada nota como autorizado a baixar o XML direto na SEFAZ. Na Bahia é obrigatório na NF-e: sem contador, o sistema informa o CNPJ da própria SEFAZ-BA.</p>
         {!contadorOk && <p className="text-xs text-red-400">CPF/CNPJ do contador incompleto.</p>}
-        <Button variant="outline" className="w-full" disabled={saving || !contadorOk} onClick={salvarContador}>{saving ? 'Salvando...' : 'Salvar contador'}</Button>
+        <Button className="w-full" disabled={saving || !contadorOk} onClick={salvarContador}>{saving ? 'Salvando...' : 'Salvar contador'}</Button>
         <AcessoContador />
       </div>
 
