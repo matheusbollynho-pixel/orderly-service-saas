@@ -135,6 +135,7 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
     due_date: '',
     notes: '',
     interest_rate_monthly: '2',
+    responsavel_staff_id: '',
   });
   const [newItems, setNewItems] = useState<EmptyItemRow[]>([emptyItem()]);
   const [isCreating, setIsCreating] = useState(false);
@@ -291,6 +292,7 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
     if (!telefoneBrValido(newForm.client_phone)) { toast.error('Telefone inválido: use DDD + número, ex.: (75) 99999-9999'); return; }
     if (!newForm.client_cpf.trim()) { toast.error('CPF do cliente é obrigatório'); return; }
     if (!newForm.due_date) { toast.error('Data de vencimento é obrigatória'); return; }
+    if (!newForm.responsavel_staff_id) { toast.error('Escolha quem está lançando o fiado'); return; }
     if (newItemsTotal <= 0) { toast.error('Adicione pelo menos um item com valor'); return; }
 
     setIsCreating(true);
@@ -313,6 +315,7 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
       due_date: newForm.due_date,
       notes: newForm.notes.trim() || undefined,
       interest_rate_monthly: parseFloat(newForm.interest_rate_monthly) || 2,
+      responsavel_staff_id: newForm.responsavel_staff_id,
       items,
       original_amount: newItemsTotal,
     };
@@ -321,7 +324,7 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
     setIsCreating(false);
     if (result) {
       setShowNewDialog(false);
-      setNewForm({ client_name: '', client_phone: '', client_cpf: '', due_date: '', notes: '', interest_rate_monthly: '2' });
+      setNewForm({ client_name: '', client_phone: '', client_cpf: '', due_date: '', notes: '', interest_rate_monthly: '2', responsavel_staff_id: '' });
       setNewItems([emptyItem()]);
     }
   };
@@ -552,6 +555,25 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
                     </div>
                   </div>
 
+                  {/* Pagamentos recebidos: valor, data e quem recebeu */}
+                  {(fiado.fiado_payments?.length ?? 0) > 0 && (
+                    <div className="space-y-0.5 text-xs">
+                      {[...fiado.fiado_payments!]
+                        .sort((a, b) => new Date(a.paid_at).getTime() - new Date(b.paid_at).getTime())
+                        .map(p => (
+                          <p key={p.id} className="flex items-center gap-1.5 text-muted-foreground">
+                            <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0 text-green-600" />
+                            <span>
+                              <span className="font-medium text-green-600">R$ {p.amount.toFixed(2)}</span>
+                              {' em '}{format(new Date(p.paid_at), 'dd/MM/yyyy', { locale: ptBR })}
+                              {PAYMENT_METHOD_LABELS[p.method] ? ` · ${PAYMENT_METHOD_LABELS[p.method]}` : ''}
+                              {p.received_by && <> · recebido por <span className="font-medium text-foreground/80">{p.received_by}</span></>}
+                            </span>
+                          </p>
+                        ))}
+                    </div>
+                  )}
+
                   {/* Due date */}
                   <div className="flex items-center gap-1.5 text-xs">
                     <Clock className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
@@ -752,6 +774,19 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
                     className="mt-1"
                   />
                 </div>
+              </div>
+              <div>
+                <Label>Quem está lançando? *</Label>
+                <Select value={newForm.responsavel_staff_id} onValueChange={v => setNewForm(p => ({ ...p, responsavel_staff_id: v }))}>
+                  <SelectTrigger className="mt-1">
+                    <SelectValue placeholder="Selecione" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {teamMembers.map(m => (
+                      <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -1025,7 +1060,7 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
                           <p className="font-medium text-green-600">R$ {p.amount.toFixed(2)}</p>
                           <p className="text-xs text-muted-foreground">
                             {PAYMENT_METHOD_LABELS[p.method] || p.method}
-                            {p.received_by && ` · ${p.received_by}`}
+                            {p.received_by && ` · recebido por ${p.received_by}`}
                           </p>
                           {p.notes && <p className="text-xs text-muted-foreground italic">{p.notes}</p>}
                         </div>

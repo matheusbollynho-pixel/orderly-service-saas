@@ -727,6 +727,8 @@ export function OrderDetails({
       interest_rate_monthly: parseFloat(fiadoInterestRate) || 2,
       notes: fiadoNotes || null,
       status: 'pendente',
+      // Quem foi escolhido em "Quem vai finalizar o pagamento?" (aparece no card do Fiado)
+      responsavel_staff_id: paymentForm.finalized_by_staff_id || null,
     }]);
 
     if (fiadoErr) {

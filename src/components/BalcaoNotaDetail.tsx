@@ -395,6 +395,8 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
       store_id: storeId!,
       origin_type: 'balcao',
       origin_id: order.id,
+      // "Quem atendeu?" da nota vira o "Lançado por" no card do Fiado
+      responsavel_staff_id: order.atendente_id ?? null,
       client_name: editClientName || order.client_name || 'Cliente',
       client_phone: editClientPhone || null,
       client_cpf: editClientCpf || null,

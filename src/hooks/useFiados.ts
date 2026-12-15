@@ -79,6 +79,8 @@ export type CreateFiadoInput = {
   due_date: string;
   interest_rate_monthly?: number;
   notes?: string;
+  /** Colaborador que lançou (o banco confere se é da loja e grava o nome em criado_por) */
+  responsavel_staff_id?: string | null;
 };
 
 export function useFiados() {
