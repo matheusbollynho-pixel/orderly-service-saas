@@ -25,10 +25,20 @@ export function pecasDaOs(materiais: MaterialOs[], pagamentos: PagamentoOs[]) {
   const brutoPecas = r2(pecas.reduce((s, x) => s + x.qtd * x.unit, 0))
   const desconto = r2(pagamentos.reduce((s, p) => s + (Number(p.discount_amount) || 0), 0))
   const descontoPecas = total > 0 ? Math.min(r2(desconto * (brutoPecas / total)), brutoPecas) : 0
-  // Forma principal primeiro (maior valor): a nota de peças usa a forma de quem pagou mais
-  const formas = pagamentos.filter((p) => Number(p.amount) > 0)
+  // O pagamento é da OS inteira (peças + serviço): a nota das peças leva cada forma na mesma proporção do que o
+  // cliente pagou (ex.: 2/3 no cartão e 1/3 no PIX), para a nota mostrar as formas reais. Forma principal primeiro;
+  // a sobra do arredondamento fica nela, para a soma fechar centavo a centavo com o valor das peças.
+  const pagas = pagamentos.filter((p) => Number(p.amount) > 0)
     .sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0))
     .map((p) => ({ forma: p.method || 'dinheiro', valor: Number(p.amount) || 0 }))
+  const valorPecas = r2(brutoPecas - descontoPecas)
+  const somaPaga = pagas.reduce((s, p) => s + p.valor, 0)
+  let formas = pagas
+  if (pagas.length > 1 && valorPecas > 0 && somaPaga > 0) {
+    const partes = pagas.map((p) => ({ forma: p.forma, valor: r2(valorPecas * p.valor / somaPaga) }))
+    partes[0].valor = r2(valorPecas - partes.slice(1).reduce((s, p) => s + p.valor, 0))
+    formas = partes.filter((p) => p.valor > 0)
+  }
   return {
     linhas: pecas.map((x) => ({ description: String(x.m.descricao ?? '').trim() || 'PEÇA', quantity: x.qtd, unit_price: x.unit, product_id: x.m.product_id })),
     brutoPecas,

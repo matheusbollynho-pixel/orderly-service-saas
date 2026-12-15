@@ -49,6 +49,9 @@ export function NotasDaOs(props: Props) {
   const [escolha, setEscolha] = useState<Escolha | null>(null);
   const [pecasEm, setPecasEm] = useState<TipoNotaPecas>('nfce');
   const [nfeAberta, setNfeAberta] = useState(false);
+  // "As 2 notas": a de serviço só sai com CPF/CNPJ (a prefeitura recusa sem); vem da OS e dá para digitar aqui
+  const [docDuas, setDocDuas] = useState(clientCpf ?? '');
+  useEffect(() => { setDocDuas(clientCpf ?? ''); }, [clientCpf]);
 
   if (!ativo) return null;
   // Loja sem NFS-e: como sempre foi (só a nota das peças)
@@ -59,7 +62,7 @@ export function NotasDaOs(props: Props) {
   const emitirDuas = async (soServico = false, docNfe?: string) => {
     const d = String(clientCpf ?? '').replace(/\D/g, '');
     const cpf = d.length === 11 || d.length === 14 ? d : null;
-    const docServ = docServico(docNfe) ?? docServico(clientCpf);
+    const docServ = docServico(docNfe) ?? docServico(docDuas) ?? docServico(clientCpf);
     setEmitindo(true);
     const msgs: string[] = [];
     let falhou = false;
@@ -72,7 +75,8 @@ export function NotasDaOs(props: Props) {
         continue;
       }
       try {
-        const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao, order_id: orderId, cpf: acao === 'emitir_nfse' ? docServ : cpf });
+        // O documento digitado aqui vale para as duas notas (o cupom com CPF também é aceito)
+        const r = await chamarFiscal<{ status: string; motivo?: string | null }>({ acao, order_id: orderId, cpf: acao === 'emitir_nfse' ? docServ : (docServ ?? cpf) });
         msgs.push(`${nome}: ${r.status === 'autorizada' ? 'autorizada' : r.status === 'rejeitada' ? `rejeitada (${r.motivo ?? 'veja abaixo'})` : 'enviada, aguardando'}`);
         if (r.status === 'rejeitada') falhou = true;
       } catch (e) {
@@ -129,7 +133,19 @@ export function NotasDaOs(props: Props) {
                   ? 'Emite o cupom das peças e a nota de serviço (NFS-e) da mão de obra. Uma não depende da outra.'
                   : 'Abre os dados do cliente para a NF-e das peças (CPF ou CNPJ e endereço). Quando a NF-e for enviada, a nota de serviço sai em seguida.'}
               </p>
-              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={emitindo}
+              {pecasEm === 'nfce' && (
+                <>
+                  <Input value={docDuas} onChange={(e) => setDocDuas(e.target.value)}
+                    onBlur={() => { const d = docServico(docDuas); if (d) setDocDuas(fmtCpf(d)); }}
+                    placeholder="CPF ou CNPJ do cliente (obrigatório)" className="h-9 text-sm" inputMode="numeric" aria-invalid={!docServico(docDuas)} />
+                  {!docServico(docDuas) && (
+                    <p className="text-[11px] text-red-500">
+                      {docDuas.replace(/\D/g, '') ? 'CPF ou CNPJ inválido. Confira os números.' : 'Obrigatório: a prefeitura não aceita nota de serviço sem o CPF ou CNPJ do cliente.'}
+                    </p>
+                  )}
+                </>
+              )}
+              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={emitindo || (pecasEm === 'nfce' && !docServico(docDuas))}
                 onClick={() => (pecasEm === 'nfe' ? setNfeAberta(true) : emitirDuas())}>
                 {emitindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
                 {pecasEm === 'nfe' ? 'Emitir NF-e + nota de serviço' : 'Emitir as 2 notas (peças + serviço)'}
