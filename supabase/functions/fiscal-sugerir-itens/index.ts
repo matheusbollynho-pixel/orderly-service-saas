@@ -79,7 +79,9 @@ Cada item traz a descrição e a lista de códigos OFICIAIS da tabela NCM (com o
 Escolha na lista do item o código cujo texto oficial descreve aquele item. Leia o texto inteiro: tipo de veículo (moto, carro, ônibus/caminhão, bicicleta), material, uso, medida, com ou sem aditivo.
 Regras:
 - Só vale código que está na lista do próprio item. Não use código de memória.
-- Se nenhum código da lista descreve o item, ou a descrição não diz o necessário para escolher, responda "nao_sei".
+- Código "Outros"/"Outras" (o resto da posição) vale quando o item é daquela posição e nenhum subitem específico da lista o descreve. Ex.: quebra-sol de carro é acessório de carroçaria e não tem subitem próprio = "Outras partes e acessórios de carroçarias › Outros". Não responda "nao_sei" só porque o texto oficial não cita o nome do item.
+- Subitem específico só quando o texto dele descreve o item (ex.: "Portas" dos veículos de 8701.10... é de trator/caminhão, não de carro; "Para-choques" não é difusor de ar).
+- Se o item não é de nenhuma posição da lista, ou a descrição não diz o necessário para escolher entre códigos específicos, responda "nao_sei".
 - opcoes: outros códigos da mesma lista que também podem ser o item (0 a 3), quando depende de detalhe que a descrição não diz. Com certeza de um só: [].
 - "loja_atende" diz se a loja trabalha só com motos, só com carros ou com os dois. Quando a descrição não diz o veículo e a loja é só de um tipo, use esse tipo. Se a descrição diz outro veículo, vale a descrição.
 - motivo: no máximo 12 palavras, em português, dizendo o que o item é.
@@ -222,15 +224,20 @@ Deno.serve(async (req) => {
       const comCodigos = lista.filter((x) => x.codigos.length)
       for (let k = 0; k < comCodigos.length; k += 8) lotes.push(comCodigos.slice(k, k + 8))
       let falhouAlgum = false
+      const conferirLote = async (lote: typeof lista) => {
+        const pedir = () => claude.messages.parse({
+          model: MODELO,
+          max_tokens: 3000,
+          output_config: { format: zodOutputFormat(Conferida), effort: 'low' },
+          system: INSTRUCOES_CONFERIR,
+          messages: [{ role: 'user', content: `DADOS (JSON):\n${JSON.stringify({ loja_atende: atende, itens: lote.map((x, i) => ({ i, descricao: x.d, codigos_oficiais: x.codigos })) })}` }],
+        })
+        // Uma nova tentativa (sobrecarga/limite de ritmo da API); depois disso o lote fica sem confirmação
+        try { return await pedir() } catch { await new Promise((ok) => setTimeout(ok, 1500)); return await pedir() }
+      }
       await Promise.all(lotes.map(async (lote) => {
         try {
-          const r = await claude.messages.parse({
-            model: MODELO,
-            max_tokens: 3000,
-            output_config: { format: zodOutputFormat(Conferida), effort: 'low' },
-            system: INSTRUCOES_CONFERIR,
-            messages: [{ role: 'user', content: `DADOS (JSON):\n${JSON.stringify({ loja_atende: atende, itens: lote.map((x, i) => ({ i, descricao: x.d, codigos_oficiais: x.codigos })) })}` }],
-          })
+          const r = await conferirLote(lote)
           await logAiUsage(admin, loja, 'fiscal-sugerir-itens', { model: MODELO, inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens })
           if (r.stop_reason === 'refusal' || r.stop_reason === 'max_tokens' || !r.parsed_output) {
             console.error('fiscal-sugerir-itens: conferência sem resposta utilizável', r.stop_reason)
