@@ -196,7 +196,7 @@ export function NovaNfe({ aberto, onFechar, onEnviada, balcaoOrderId, orderId, c
             <C l="Inscrição Estadual (IE)"><Input value={d.ie} onChange={(e) => set('ie', e.target.value)} placeholder="Números ou ISENTO" /></C>
             <C l="Contribuinte de ICMS?">
               <select value={d.ieIndicador} onChange={(e) => set('ieIndicador', e.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm">
-                <option value="">Decidir pela IE</option>
+                <option value="">Automático (pelo campo IE)</option>
                 <option value="contribuinte">Sim, tem IE</option>
                 <option value="isento">Isento de IE</option>
                 <option value="nao_contribuinte">Não contribuinte</option>
