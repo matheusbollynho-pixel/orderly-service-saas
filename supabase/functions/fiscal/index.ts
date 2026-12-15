@@ -179,6 +179,11 @@ Deno.serve(async (req) => {
         ? (venda.payment_methods as { method: string; amount: number }[]).map((x) => ({ forma: x.method, valor: Number(x.amount) || 0 }))
         : [{ forma: venda.payment_method ?? 'dinheiro', valor: 0 }]
     const MORTAS = ['rejeitada', 'denegada', 'cancelada', 'erro', 'inutilizada']
+    // NF-e recusada é reenviada com o MESMO id (a Spedy mantém número e chave: não pula número). Não serve quando a
+    // recusa é do próprio número/chave: 204/539 = duplicidade (o número já é de outra nota, ex.: emitida por outro
+    // sistema) e 502 = chave não bate (série/número mudou na Spedy). Aí reenviar igual repete o erro: vai nota nova.
+    const podeReaproveitar = (n: { status: string; motivo?: string | null }) =>
+      (n.status === 'rejeitada' || n.status === 'erro') && !/^\s*(204|502|539)\b/.test(n.motivo ?? '')
 
     // De onde vêm os itens da nota: venda do balcão ou OS (só as peças). Devolve texto = erro para o usuário.
     type Fonte = {
@@ -579,12 +584,14 @@ Deno.serve(async (req) => {
         const f = await carregarFonte(q.balcao_order_id, q.order_id)
         if (typeof f === 'string') return erro(f)
         fonte = f
-        const { data: anteriores } = await admin.from('notas_fiscais').select('id, status, modelo')
+        const { data: anteriores } = await admin.from('notas_fiscais').select('id, status, modelo, motivo')
           .eq(f.coluna, f.id).order('created_at', { ascending: false })
         const viva = (anteriores ?? []).find((n) => !MORTAS.includes(n.status))
         if (viva) return erro(viva.modelo === 'nfce' ? `Esta ${f.nome} já tem NFC-e (cupom). Cancele o cupom antes de emitir a NF-e.` : `Esta ${f.nome} já tem NF-e.`)
         // NF-e rejeitada pode ser corrigida com o MESMO id (a SEFAZ aceita NF-e com data de até 30 dias): não pula número
-        reaproveitar = (anteriores ?? []).find((n) => n.modelo === 'nfe' && (n.status === 'rejeitada' || n.status === 'erro'))?.id
+        // (só a tentativa mais recente: se ela não serve, vai nota nova em vez de ressuscitar uma mais antiga)
+        const ultimaNfe = (anteriores ?? []).find((n) => n.modelo === 'nfe')
+        reaproveitar = ultimaNfe && podeReaproveitar(ultimaNfe) ? ultimaNfe.id : undefined
         itens = f.itens
         desconto = f.desconto
         pagamentos = f.formas
@@ -862,7 +869,7 @@ Deno.serve(async (req) => {
       if (!xr?.ok) return erro('Não consegui baixar o XML da nota original agora. Tente de novo em alguns minutos.', 502)
       let lida: NotaLida
       try { lida = lerXmlNota(await xr.text()) } catch (e) { return erro((e as Error).message) }
-      const { data: devs } = await admin.from('notas_fiscais').select('id, status, devolucao_itens')
+      const { data: devs } = await admin.from('notas_fiscais').select('id, status, motivo, devolucao_itens')
         .eq('nota_origem_id', orig.id).eq('store_id', loja).order('created_at', { ascending: false })
       const vivas = (devs ?? []).filter((d) => !MORTAS.includes(d.status))
       const jaDevolvido = somarDevolvidos(vivas)
@@ -940,7 +947,8 @@ Deno.serve(async (req) => {
         .eq('store_id', loja).eq('papel', 'vendas').eq('ambiente', amb).eq('ativo', true).maybeSingle()
       if (!emissor) return erro('Nenhum CNPJ de vendas configurado para emitir nota nesta loja.')
       // Tentativa anterior recusada/com erro: corrige com o MESMO id (NF-e não pula número)
-      const reaproveitar = (devs ?? []).find((d) => d.status === 'rejeitada' || d.status === 'erro')?.id as string | undefined
+      const ultimaDev = (devs ?? []).find((d) => d.status === 'rejeitada' || d.status === 'erro')
+      const reaproveitar = ultimaDev && podeReaproveitar(ultimaDev) ? ultimaDev.id as string : undefined
       const devolucaoItens = lista.map((i) => ({ n_item: i.nItem, quantidade: i.quantidade }))
       const comuns = {
         status: 'processando', motivo: null, cpf_cnpj_cliente: destinatario.documento || null,
