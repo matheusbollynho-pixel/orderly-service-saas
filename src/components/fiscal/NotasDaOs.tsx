@@ -13,6 +13,7 @@ import { STATUS_NOTA, ErroConferirFiscal, chamarFiscal, emAndamento, urlPdf, abr
 import { NotaFiscalVenda, useNotaDaVenda } from './NotaFiscalVenda';
 import { EntenderErroNota } from './ConferenteFiscal';
 import { NovaNfe } from './NovaNfe';
+import { SeletorNota, type TipoNotaPecas } from './SeletorNota';
 
 const brl = (v: number | null) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const qtd = (t: unknown) => Number(String(t ?? '').trim().replace(',', '.').match(/^-?(?:\d+(?:\.\d*)?|\.\d+)/)?.[0] ?? 0);
@@ -40,7 +41,7 @@ export function NotasDaOs(props: Props) {
   const [emitindo, setEmitindo] = useState(false);
   const [aberto, setAberto] = useState(false);
   const [escolha, setEscolha] = useState<Escolha | null>(null);
-  const [pecasEm, setPecasEm] = useState<'nfce' | 'nfe'>('nfce');
+  const [pecasEm, setPecasEm] = useState<TipoNotaPecas>('nfce');
   const [nfeAberta, setNfeAberta] = useState(false);
 
   if (!ativo) return null;
@@ -110,17 +111,7 @@ export function NotasDaOs(props: Props) {
           )}
           {atual === 'duas' && (
             <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5 space-y-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground shrink-0">Peças em:</span>
-                <div className="grid flex-1 grid-cols-2 gap-1 rounded-md bg-muted p-0.5" role="radiogroup" aria-label="Nota das peças">
-                  {([['nfce', 'Cupom (NFC-e)'], ['nfe', 'NF-e']] as const).map(([id, nome]) => (
-                    <button key={id} type="button" role="radio" aria-checked={pecasEm === id} onClick={() => setPecasEm(id)}
-                      className={`h-7 rounded text-xs font-medium transition-colors ${pecasEm === id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                      {nome}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <SeletorNota rotulo="Peças em:" valor={pecasEm} onMudar={setPecasEm} />
               <p className="text-[11px] text-muted-foreground">
                 {pecasEm === 'nfce'
                   ? 'Emite o cupom das peças e a nota de serviço (NFS-e) da mão de obra. Uma não depende da outra.'

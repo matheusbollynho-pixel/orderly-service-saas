@@ -14,6 +14,7 @@ import { SIGLA_MODELO, STATUS_NOTA, ErroConferirFiscal, chamarFiscal, emAndament
 import { NovaNfe } from './NovaNfe';
 import { AvisoNcmDaVenda } from '@/components/estoque/RevisarNcmDialog';
 import { EntenderErroNota } from './ConferenteFiscal';
+import { SeletorNota, type TipoNotaPecas } from './SeletorNota';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -72,6 +73,7 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
   const idRef = (balcaoOrderId ?? orderId)!;
   const refCorpo = ehOs ? { order_id: idRef } : { balcao_order_id: idRef };
   const [nfeAberta, setNfeAberta] = useState(false);
+  const [tipoEscolhido, setTipoEscolhido] = useState<TipoNotaPecas | null>(null);
   const { settings } = useStoreSettings();
   const ativo = !!(settings as { fiscal_ativo?: boolean } | null)?.fiscal_ativo;
   const teste = (settings as { fiscal_ambiente?: string } | null)?.fiscal_ambiente !== 'producao';
@@ -122,6 +124,9 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
   };
 
   const podeEmitir = !nota || ['rejeitada', 'erro', 'cancelada', 'denegada', 'inutilizada'].includes(nota.status);
+  // Nota recusada do mesmo tipo: o botão reenvia corrigida. Sem escolha feita, abre no tipo da nota recusada.
+  const tipo: TipoNotaPecas = tipoEscolhido ?? (nota?.modelo === 'nfe' && !['cancelada', 'inutilizada'].includes(nota.status) ? 'nfe' : 'nfce');
+  const refazer = !!nota && nota.modelo === tipo && !['cancelada', 'inutilizada'].includes(nota.status);
   const st = nota ? STATUS_NOTA[nota.status] ?? { nome: nota.status, cor: '' } : null;
   const pdf = nota ? urlPdf(nota) : null;
 
@@ -171,13 +176,18 @@ export function NotaFiscalVenda({ balcaoOrderId, orderId, clientCpf, clientPhone
             <div className="space-y-1.5">
               <AvisoNcmDaVenda balcaoOrderId={balcaoOrderId} orderId={ehOs ? orderId : undefined}
                 ncmPadrao={(settings as { fiscal_ncm_padrao?: string | null } | null)?.fiscal_ncm_padrao} />
-              <Input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF/CNPJ na nota (opcional)" className="h-9 text-sm" inputMode="numeric" />
-              <Button type="button" className="w-full h-9 gap-1.5 text-sm" disabled={enviando} onClick={emitir}>
+              <SeletorNota rotulo={ehOs ? 'Peças em:' : 'Nota em:'} valor={tipo} onMudar={setTipoEscolhido} />
+              <p className="text-[11px] text-muted-foreground">
+                {tipo === 'nfce' ? 'Cupom: sai num clique. CPF ou CNPJ é opcional.' : 'NF-e: abre os dados do cliente (CPF ou CNPJ e endereço completo).'}
+              </p>
+              {tipo === 'nfce' && (
+                <Input value={cpf} onChange={(e) => setCpf(e.target.value)} placeholder="CPF/CNPJ na nota (opcional)" className="h-9 text-sm" inputMode="numeric" />
+              )}
+              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={enviando} onClick={() => (tipo === 'nfe' ? setNfeAberta(true) : emitir())}>
                 {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
-                {nota && nota.modelo === 'nfce' && !['cancelada', 'inutilizada'].includes(nota.status) ? 'Corrigir e enviar de novo' : 'Emitir nota fiscal (NFC-e)'}
-              </Button>
-              <Button type="button" variant="outline" className="w-full h-9 gap-1.5 text-sm" disabled={enviando} onClick={() => setNfeAberta(true)}>
-                {nota?.modelo === 'nfe' && !['cancelada', 'inutilizada'].includes(nota.status) ? 'Corrigir e enviar a NF-e de novo' : 'Emitir NF-e (CPF ou CNPJ)'}
+                {refazer
+                  ? (tipo === 'nfe' ? 'Corrigir e enviar a NF-e de novo' : 'Corrigir e enviar de novo')
+                  : (tipo === 'nfe' ? 'Emitir NF-e' : 'Emitir nota fiscal (NFC-e)')}
               </Button>
             </div>
           )}
