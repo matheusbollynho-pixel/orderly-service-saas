@@ -628,7 +628,15 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
   };
 
   // ── Finalizar ─────────────────────────────────────────────────
+  // Sem janela de confirmação (o dono pediu): a trava evita fechar a venda duas vezes num clique duplo,
+  // já que o botão só desabilita quando a gravação começa (depois de salvar os totais).
+  const finalizandoRef = useRef(false);
   const handleFinalizar = async () => {
+    if (finalizandoRef.current) return;
+    finalizandoRef.current = true;
+    try { await finalizarVenda(); } finally { finalizandoRef.current = false; }
+  };
+  const finalizarVenda = async () => {
     if (items.length === 0) { toast.error('Adicione ao menos um item'); return; }
     if (!order.atendente_id) { toast.error('Selecione o atendente antes de finalizar'); return; }
     if (paymentEntries.length > 1) {
@@ -641,7 +649,6 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
         return;
       }
     }
-    if (!(await confirmar({ titulo: `Finalizar a nota de R$ ${total.toFixed(2)}?`, descricao: 'O valor entra no caixa e as peças saem do estoque.', verbo: 'Finalizar nota' }))) return;
     await saveTotals(discPct);
     await finalizeOrder(order.id);
     // Nota fiscal automática (Configurações › Nota fiscal). Só depois de finalizar com sucesso.

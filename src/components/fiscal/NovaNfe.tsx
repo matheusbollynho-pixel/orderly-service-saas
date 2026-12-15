@@ -1,6 +1,6 @@
 // "Nova NF-e" (nota grande, cliente com CNPJ): a partir de uma venda do balcão ou avulsa (itens digitados).
 // Dados do cliente vêm do cadastro (se a venda tem cliente) e do "Buscar CNPJ". A IE é digitada à mão.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Building2, Loader2, Plus, ReceiptText, Trash2 } from 'lucide-react';
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { buscarCnpj, enderecoEmLinha } from '@/lib/cnpj';
+import { buscarCep, buscarCnpj, enderecoEmLinha } from '@/lib/cnpj';
 import { ErroConferirFiscal, chamarFiscal } from '@/lib/fiscal';
 import { fmtCpf } from '@/lib/precoCliente';
 
@@ -51,6 +51,21 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
   const [buscando, setBuscando] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const set = (c: keyof Dest, v: string) => setD((x) => ({ ...x, [c]: v }));
+  const numeroRef = useRef<HTMLInputElement>(null);
+  // CEP com 8 números: preenche rua, bairro, cidade, UF e código IBGE (ViaCEP) e leva o cursor para o Número.
+  // CEP de cidade pequena vem sem rua e bairro: aí fica o que já estava digitado.
+  const mudarCep = async (v: string) => {
+    set('cep', v);
+    const c = v.replace(/\D/g, '');
+    if (c.length !== 8) return;
+    const r = await buscarCep(c);
+    if (!r) { toast.error('Não achei esse CEP (ou a consulta está fora do ar). Preencha o endereço à mão.'); return; }
+    setD((x) => x.cep.replace(/\D/g, '') !== c ? x : ({
+      ...x, logradouro: r.logradouro || x.logradouro, bairro: r.bairro || x.bairro,
+      cidade: r.cidade || x.cidade, uf: r.uf || x.uf, cidadeIbge: r.cidadeIbge || x.cidadeIbge,
+    }));
+    if (!d.numero.trim()) numeroRef.current?.focus();
+  };
 
   // Abre já com o que o cadastro do cliente tiver
   useEffect(() => {
@@ -158,16 +173,16 @@ export function NovaNfe({ aberto, onFechar, balcaoOrderId, orderId, clientId, cl
                 <option value="nao_contribuinte">Não contribuinte</option>
               </select>
             </C>
-            <C l="CEP"><Input inputMode="numeric" value={d.cep} onChange={(e) => set('cep', e.target.value)} /></C>
+            <C l="CEP"><Input inputMode="numeric" value={d.cep} onChange={(e) => mudarCep(e.target.value)} placeholder="Preenche o endereço" /></C>
             <C l="Rua"><Input value={d.logradouro} onChange={(e) => set('logradouro', e.target.value)} /></C>
-            <C l="Número"><Input value={d.numero} onChange={(e) => set('numero', e.target.value)} /></C>
+            <C l="Número"><Input ref={numeroRef} value={d.numero} onChange={(e) => set('numero', e.target.value)} /></C>
             <C l="Complemento"><Input value={d.complemento} onChange={(e) => set('complemento', e.target.value)} /></C>
             <C l="Bairro"><Input value={d.bairro} onChange={(e) => set('bairro', e.target.value)} /></C>
             <div className="grid grid-cols-[1fr_70px] gap-2">
               <C l="Cidade"><Input value={d.cidade} onChange={(e) => set('cidade', e.target.value)} /></C>
               <C l="UF"><Input maxLength={2} value={d.uf} onChange={(e) => set('uf', e.target.value.toUpperCase())} /></C>
             </div>
-            <C l="Código IBGE da cidade"><Input inputMode="numeric" value={d.cidadeIbge} onChange={(e) => set('cidadeIbge', e.target.value)} placeholder="Vem no Buscar CNPJ" /></C>
+            <C l="Código IBGE da cidade"><Input inputMode="numeric" value={d.cidadeIbge} onChange={(e) => set('cidadeIbge', e.target.value)} placeholder="Vem pelo CEP ou no Buscar CNPJ" /></C>
             <C l="E-mail (recebe a nota)"><Input type="email" value={d.email} onChange={(e) => set('email', e.target.value)} /></C>
           </div>
           <label className="flex items-center gap-2 text-sm">

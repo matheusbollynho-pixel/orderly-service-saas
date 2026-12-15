@@ -80,6 +80,24 @@ export async function buscarCnpj(cnpj: string): Promise<DadosCnpj> {
   throw new Error('A consulta de CNPJ está fora do ar agora (ou sem internet). Tente de novo ou preencha à mão.');
 }
 
+export interface DadosCep { cep: string; logradouro: string; bairro: string; cidade: string; uf: string; cidadeIbge: string }
+
+/** Busca o endereço do CEP no ViaCEP (traz o código IBGE da cidade, que a NF-e exige). Devolve null se não achar ou estiver fora do ar. */
+export async function buscarCep(cep: string): Promise<DadosCep | null> {
+  const c = dig(cep);
+  if (c.length !== 8) return null;
+  try {
+    const r = await fetch(`https://viacep.com.br/ws/${c}/json/`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (!j || j.erro) return null;
+    return {
+      cep: c, logradouro: String(j.logradouro ?? '').trim(), bairro: String(j.bairro ?? '').trim(),
+      cidade: String(j.localidade ?? '').trim(), uf: String(j.uf ?? '').trim().toUpperCase(), cidadeIbge: String(j.ibge ?? '').trim(),
+    };
+  } catch { return null; }
+}
+
 /** Endereço numa linha só (campo "Endereço" que já existia no cadastro). */
 export const enderecoEmLinha = (d: Pick<DadosCnpj, 'logradouro' | 'numero' | 'complemento' | 'bairro'>) =>
   [[d.logradouro, d.numero].filter(Boolean).join(', '), d.complemento, d.bairro].filter(Boolean).join(' - ');
