@@ -141,7 +141,7 @@ export interface AvisoFiscal {
   nivel: NivelAviso;
   titulo: string;
   detalhe?: string;
-  acao?: 'revisar_ncm' | 'conferir_ncm_ia' | 'certificado' | 'configuracao' | 'notas';
+  acao?: 'revisar_ncm' | 'conferir_ncm_ia' | 'certificado' | 'configuracao' | 'notas' | 'contador';
 }
 export type SituacaoIa = 'ok' | 'nao_precisou' | 'desligada' | 'sem_limite' | 'sem_plano' | 'falhou';
 export interface ResultadoNcmIa { conferidos: number; nao_combina: number; faltam: number; ia: SituacaoIa }

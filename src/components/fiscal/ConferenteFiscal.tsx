@@ -3,7 +3,8 @@
 // (NCM x nome do produto e recusa da SEFAZ fora da tabela). Nada aqui grava dado fiscal sozinho.
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, HelpCircle, Info, Loader2, ShieldCheck, XCircle } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, CheckCircle2, ChevronRight, HelpCircle, Info, Loader2, ShieldCheck, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { RevisarNcmDialog, BotaoConferirNcmIa } from '@/components/estoque/RevisarNcmDialog';
 import { chamarFiscal, explicarRejeicao, type AvisoFiscal, type ExplicacaoRejeicao, type NivelAviso } from '@/lib/fiscal';
@@ -15,12 +16,35 @@ const ESTILO: Record<NivelAviso, { icone: typeof Info; cor: string; fundo: strin
   ok: { icone: CheckCircle2, cor: 'text-emerald-600', fundo: 'bg-emerald-500/5 border-emerald-500/20' },
 };
 
+// Onde cada aviso se resolve: um bloco da própria tela Configurações › Nota fiscal (ConfigFiscal marca os ids).
+const ALVO: Partial<Record<NonNullable<AvisoFiscal['acao']>, { id: string; foco?: boolean }>> = {
+  certificado: { id: 'fiscal-certificado' },
+  contador: { id: 'fiscal-contador', foco: true },
+  configuracao: { id: 'fiscal-impostos' },
+};
+function irParaBloco(id: string, foco?: boolean) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el.classList.add('ring-2', 'ring-primary');
+  setTimeout(() => el.classList.remove('ring-2', 'ring-primary'), 2000);
+  if (foco) el.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+}
+
 /** Configurações › Nota fiscal: check-up da configuração, do emissor, dos produtos e das notas recusadas. */
 export function CheckupFiscal() {
   const [avisos, setAvisos] = useState<AvisoFiscal[] | null>(null);
   const [quando, setQuando] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
   const [revisarAberto, setRevisarAberto] = useState(false);
+  const navigate = useNavigate();
+  // Clique no aviso leva para onde se resolve. Sem destino (ex.: ambiente de teste, que só o suporte troca) fica só o texto.
+  const resolver = (a: AvisoFiscal): (() => void) | null => {
+    if (a.acao === 'revisar_ncm') return () => setRevisarAberto(true);
+    if (a.acao === 'notas') return () => navigate('/?tela=notas-fiscais&filtro=problema');
+    const alvo = a.acao ? ALVO[a.acao] : undefined;
+    return alvo ? () => irParaBloco(alvo.id, alvo.foco) : null;
+  };
   const fazer = async () => {
     setCarregando(true);
     try {
@@ -52,14 +76,24 @@ export function CheckupFiscal() {
           <ul className="space-y-1.5">
             {avisos.map((a, i) => {
               const E = ESTILO[a.nivel];
-              return (
-                <li key={i} className={`rounded-md border px-2.5 py-1.5 text-xs ${E.fundo}`}>
-                  <p className={`font-medium flex items-start gap-1.5 ${E.cor}`}><E.icone className="h-3.5 w-3.5 mt-0.5 shrink-0" />{a.titulo}</p>
+              const ir = resolver(a);
+              const conteudo = (
+                <>
+                  <p className={`font-medium flex items-start gap-1.5 ${E.cor}`}>
+                    <E.icone className="h-3.5 w-3.5 mt-0.5 shrink-0" /><span className="flex-1">{a.titulo}</span>
+                    {ir && <span className="flex items-center shrink-0 text-[11px] font-semibold">Resolver<ChevronRight className="h-3.5 w-3.5" /></span>}
+                  </p>
                   {a.detalhe && <p className="text-muted-foreground mt-0.5 ml-5">{a.detalhe}</p>}
-                  {a.acao === 'revisar_ncm' && (
-                    <Button type="button" size="sm" variant="outline" className="h-7 text-xs mt-1 ml-5" onClick={() => setRevisarAberto(true)}>Abrir Revisar NCM</Button>
-                  )}
-                  {a.acao === 'conferir_ncm_ia' && <div className="mt-1 ml-5"><BotaoConferirNcmIa compacto /></div>}
+                </>
+              );
+              return (
+                <li key={i} className={`rounded-md border text-xs ${E.fundo}`}>
+                  {ir ? (
+                    <button type="button" onClick={ir} className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      {conteudo}
+                    </button>
+                  ) : <div className="px-2.5 py-1.5">{conteudo}</div>}
+                  {a.acao === 'conferir_ncm_ia' && <div className="px-2.5 pb-1.5 ml-5"><BotaoConferirNcmIa compacto /></div>}
                 </li>
               );
             })}

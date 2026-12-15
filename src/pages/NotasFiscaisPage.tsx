@@ -65,13 +65,13 @@ function useNotas(p: Periodo) {
   });
 }
 
-export default function NotasFiscaisPage({ onAbrirVenda }: { onAbrirVenda?: (balcaoOrderId: string) => void }) {
+export default function NotasFiscaisPage({ onAbrirVenda, filtroInicial }: { onAbrirVenda?: (balcaoOrderId: string) => void; filtroInicial?: string | null }) {
   const per = usePeriodo('mes');
   const { atual } = per.escolhido;
   const { settings } = useStoreSettings();
   const qc = useQueryClient();
   const { data, isLoading } = useNotas(atual);
-  const [filtro, setFiltro] = useState<Filtro>('todas');
+  const [filtro, setFiltro] = useState<Filtro>(() => FILTROS.find((x) => x.id === filtroInicial)?.id ?? 'todas');
   const [busca, setBusca] = useState('');
   const [ocupada, setOcupada] = useState<string | null>(null);
   const [nfeAberta, setNfeAberta] = useState(false);

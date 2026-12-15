@@ -114,7 +114,7 @@ export function ConfigFiscal() {
 
   return (
     <div className="space-y-4">
-      <div className="border border-white/10 rounded-lg p-3 space-y-1 bg-black/20">
+      <div id="fiscal-certificado" className="scroll-mt-4 transition-shadow border border-white/10 rounded-lg p-3 space-y-1 bg-black/20">
         <p className="text-sm font-semibold text-neutral-200">Emissão</p>
         <p className="text-xs text-neutral-400">
           Ambiente: <b className={f.fiscal_ambiente === 'producao' ? 'text-emerald-400' : 'text-amber-400'}>{f.fiscal_ambiente === 'producao' ? 'Produção (notas valendo)' : 'Teste (notas sem valor fiscal)'}</b>
@@ -151,7 +151,7 @@ export function ConfigFiscal() {
         </p>
       </div>
 
-      <div className="border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">
+      <div id="fiscal-contador" className="scroll-mt-4 transition-shadow border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">
         <p className="text-sm font-semibold text-neutral-200">Contador</p>
         <label className={rotulo}>CPF ou CNPJ do escritório de contabilidade</label>
         <input inputMode="numeric" value={contador} onChange={(e) => setContador(e.target.value)} onBlur={() => setContador(fmtCpf(contador))} placeholder="Opcional" className={campo} />
@@ -159,7 +159,7 @@ export function ConfigFiscal() {
         <AcessoContador />
       </div>
 
-      <div className="border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
+      <div id="fiscal-impostos" className="scroll-mt-4 transition-shadow border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
         <p className="text-sm font-semibold text-neutral-200">Impostos da loja</p>
         <p className="text-xs text-neutral-500">Confira com o seu contador. O que está no cadastro de cada produto (NCM, CST, CFOP) vale mais que estes padrões.</p>
         <div className="space-y-1">

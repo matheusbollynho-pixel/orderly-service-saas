@@ -4,7 +4,7 @@
 // Toda regra aqui precisa ter base conferida (lei, manual da NF-e ou o próprio código do sistema).
 
 export type NivelAviso = 'erro' | 'atencao' | 'info' | 'ok'
-export type AcaoAviso = 'revisar_ncm' | 'conferir_ncm_ia' | 'certificado' | 'configuracao' | 'notas'
+export type AcaoAviso = 'revisar_ncm' | 'conferir_ncm_ia' | 'certificado' | 'configuracao' | 'notas' | 'contador'
 export interface Aviso {
   nivel: NivelAviso
   titulo: string
@@ -139,7 +139,7 @@ export function checkupFiscal(d: DadosCheckup): Aviso[] {
     const lista = d.notasRecusadas.slice(0, 5).map((n) => `${n.modelo === 'nfe' ? 'NF-e' : 'NFC-e'}${n.numero ? ` nº ${n.numero}` : ''}: ${(n.motivo ?? 'sem motivo').slice(0, 90)}`)
     av.push({ nivel: 'atencao', titulo: `${d.notasRecusadas.length} nota${d.notasRecusadas.length > 1 ? 's' : ''} recusada${d.notasRecusadas.length > 1 ? 's' : ''} nos últimos 30 dias, sem nota nova depois`, detalhe: `${lista.join(' · ')}${d.notasRecusadas.length > 5 ? ' …' : ''}. Abra a venda e use "Entender o erro".`, acao: 'notas' })
   }
-  if (!d.temContador) av.push({ nivel: 'info', titulo: 'Sem contador cadastrado', detalhe: 'Cadastre o CPF/CNPJ do contador para ele baixar os XMLs direto na SEFAZ e ter acesso às notas.' })
+  if (!d.temContador) av.push({ nivel: 'info', titulo: 'Sem contador cadastrado', detalhe: 'Cadastre o CPF/CNPJ do contador para ele baixar os XMLs direto na SEFAZ e ter acesso às notas.', acao: 'contador' })
 
   const ordem: Record<NivelAviso, number> = { erro: 0, atencao: 1, info: 2, ok: 3 }
   return av.sort((a, b) => ordem[a.nivel] - ordem[b.nivel])

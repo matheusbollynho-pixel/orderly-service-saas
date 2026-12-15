@@ -91,6 +91,9 @@ export default function Index() {
   const [currentView, setCurrentView] = useState<View>(() =>
     new URLSearchParams(window.location.search).has('melhor_envio') ? 'pedidos-site' : lerTelaInicial(permissions));
   useEffect(() => { if (currentView !== 'fiados') setFiadoFoco(undefined); }, [currentView]);
+  // Filtro com que Notas fiscais abre quando vem de um link (Check-up fiscal); some ao sair da tela.
+  const [notasFiltro, setNotasFiltro] = useState<string | null>(null);
+  useEffect(() => { if (currentView !== 'notas-fiscais') setNotasFiltro(null); }, [currentView]);
   const [selectedOrder, setSelectedOrder] = useState<ServiceOrder | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<OrderStatus | null>(null);
@@ -626,6 +629,23 @@ Retirada: ${retiradaInfo}`;
     }
     setCurrentView(v);
   };
+  // Link de outra página para uma tela daqui (ex.: Check-up fiscal → /?tela=notas-fiscais&filtro=problema).
+  // Espera as configurações da loja (Notas fiscais depende do módulo fiscal ligado) e abre pelo goTo, que confere permissão e plano.
+  const telaDoLinkFeita = useRef(false);
+  useEffect(() => {
+    if (telaDoLinkFeita.current || !storeSettings) return;
+    const q = new URLSearchParams(window.location.search);
+    const tela = q.get('tela');
+    if (!tela) return;
+    telaDoLinkFeita.current = true;
+    if (tela in TELAS) {
+      if (tela === 'notas-fiscais') setNotasFiltro(q.get('filtro'));
+      goTo(tela as View);
+    }
+    q.delete('tela'); q.delete('filtro');
+    navigate({ search: q.toString() ? `?${q}` : '' }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeSettings]);
   const areaAtual: Area = TELAS[currentView].area;
   const abrirArea = (area: Area) => {
     const v = telaDaArea(area, permissions, canAccess);
@@ -902,7 +922,7 @@ Retirada: ${retiradaInfo}`;
         {currentView === 'pedidos-site' && lojaOnlineAtiva && <PedidosSitePage onAbrirVenda={permissions.balcao ? abrirVendaDoSite : undefined} />}
 
         {currentView === 'notas-fiscais' && fiscalAtivo && (
-          <NotasFiscaisPage onAbrirVenda={permissions.balcao ? (id) => { setInitialBalcaoOrderId(id); setCurrentView('balcao'); } : undefined} />
+          <NotasFiscaisPage filtroInicial={notasFiltro} onAbrirVenda={permissions.balcao ? (id) => { setInitialBalcaoOrderId(id); setCurrentView('balcao'); } : undefined} />
         )}
 
         {currentView === 'clientes' && (
