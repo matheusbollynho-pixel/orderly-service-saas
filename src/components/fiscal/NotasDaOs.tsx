@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { FileText, Loader2, MessageCircle, ReceiptText, RefreshCw, Wrench } from 'lucide-react';
+import { ChevronDown, FileText, Loader2, MessageCircle, ReceiptText, RefreshCw, Wrench } from 'lucide-react';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -37,6 +37,8 @@ export function NotasDaOs(props: Props) {
   const { data: notaServ } = useNotaDaVenda(orderId, nfse && temServico, 'order_id', 'servico');
   const qc = useQueryClient();
   const [emitindo, setEmitindo] = useState(false);
+  const [aberto, setAberto] = useState(false);
+  const [escolha, setEscolha] = useState<Escolha | null>(null);
 
   if (!ativo) return null;
   // Loja sem NFS-e: como sempre foi (só a nota das peças)
@@ -66,19 +68,59 @@ export function NotasDaOs(props: Props) {
     (falhou ? toast.error : toast.success)(msgs.join(' · '), { duration: 8000 });
   };
 
+  if (!temPecas && !temServico) return null;
+  // Opções que fazem sentido nesta OS: "as 2" só quando tem peça e serviço e nenhuma das duas está viva
+  const opcoes = ([
+    duas && { id: 'duas', nome: 'As 2 notas' },
+    temPecas && { id: 'pecas', nome: 'Só peças' },
+    temServico && { id: 'servico', nome: 'Só serviço' },
+  ].filter(Boolean) as { id: Escolha; nome: string }[]);
+  const atual = opcoes.find((o) => o.id === escolha)?.id ?? opcoes[0].id;
+  const resumo = [
+    temPecas && notaPecas && `Peças: ${STATUS_NOTA[notaPecas.status]?.nome ?? notaPecas.status}${notaPecas.numero ? ` nº ${notaPecas.numero}` : ''}`,
+    temServico && notaServ && `Serviço: ${STATUS_NOTA[notaServ.status]?.nome ?? notaServ.status}${notaServ.numero ? ` nº ${notaServ.numero}` : ''}`,
+  ].filter(Boolean).join(' · ');
+
   return (
     <div className="space-y-2">
-      {duas && (
-        <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={emitindo} onClick={emitirDuas}>
-          {emitindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
-          Emitir as 2 notas (peças + serviço)
-        </Button>
+      <Button type="button" variant="outline" className="w-full h-10 justify-between gap-1.5 text-sm" onClick={() => setAberto((a) => !a)} aria-expanded={aberto}>
+        <span className="flex items-center gap-1.5 min-w-0">
+          <ReceiptText className="h-4 w-4 shrink-0" />
+          <span className="font-semibold">Nota fiscal</span>
+          {resumo && <span className="truncate text-xs font-normal text-muted-foreground">{resumo}</span>}
+        </span>
+        <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${aberto ? 'rotate-180' : ''}`} />
+      </Button>
+      {aberto && (
+        <>
+          {opcoes.length > 1 && (
+            <div className="grid gap-1 rounded-lg bg-muted p-1" style={{ gridTemplateColumns: `repeat(${opcoes.length}, minmax(0, 1fr))` }} role="tablist">
+              {opcoes.map((o) => (
+                <button key={o.id} type="button" role="tab" aria-selected={atual === o.id} onClick={() => setEscolha(o.id)}
+                  className={`h-8 rounded-md text-xs font-medium transition-colors ${atual === o.id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                  {o.nome}
+                </button>
+              ))}
+            </div>
+          )}
+          {atual === 'duas' && (
+            <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5 space-y-2">
+              <p className="text-[11px] text-muted-foreground">Emite a nota das peças (NFC-e) e a nota de serviço (NFS-e) da mão de obra. Uma não depende da outra.</p>
+              <Button type="button" className="w-full h-10 gap-1.5 text-sm" disabled={emitindo} onClick={emitirDuas}>
+                {emitindo ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
+                Emitir as 2 notas (peças + serviço)
+              </Button>
+            </div>
+          )}
+          {atual === 'pecas' && <NotaFiscalVenda orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} clientId={props.clientId} clientNome={props.clientNome} />}
+          {atual === 'servico' && <NotaServicoOs orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} />}
+        </>
       )}
-      {temPecas && <NotaFiscalVenda orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} clientId={props.clientId} clientNome={props.clientNome} />}
-      {temServico && <NotaServicoOs orderId={orderId} clientCpf={clientCpf} clientPhone={props.clientPhone} />}
     </div>
   );
 }
+
+type Escolha = 'duas' | 'pecas' | 'servico';
 
 /** Bloco da NFS-e (mão de obra) da OS: emitir, status, PDF/WhatsApp, consultar. */
 function NotaServicoOs({ orderId, clientCpf, clientPhone }: { orderId: string; clientCpf?: string | null; clientPhone?: string | null }) {
@@ -133,7 +175,7 @@ function NotaServicoOs({ orderId, clientCpf, clientPhone }: { orderId: string; c
       <div className="flex items-center justify-between gap-2">
         <div>
           <p className="text-sm font-semibold text-muted-foreground uppercase tracking-wide">Nota de serviço (NFS-e)</p>
-          <p className="text-[11px] text-muted-foreground">Só a mão de obra. As peças vão na nota acima.</p>
+          <p className="text-[11px] text-muted-foreground">Só a mão de obra. As peças vão na nota das peças.</p>
         </div>
         {teste && <span className="text-[10px] font-medium text-amber-600">teste · sem valor fiscal</span>}
       </div>
