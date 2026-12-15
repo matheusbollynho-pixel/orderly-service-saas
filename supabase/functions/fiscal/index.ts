@@ -672,13 +672,32 @@ Deno.serve(async (req) => {
     // { acao:'nfse_municipio' }: o que a prefeitura da loja exige para NFS-e (provedor, códigos usados) e como a NFS-e
     // está configurada na Spedy para o CNPJ. Serve para qualquer loja: nada aqui é fixo de uma cidade.
     if (p.acao === 'nfse_municipio') {
-      const { data: emissores } = await admin.from('fiscal_emissores').select('id, papel, fornecedor_empresa_id')
+      const { data: emissores } = await admin.from('fiscal_emissores').select('id, papel, cnpj, fornecedor_empresa_id')
         .eq('store_id', loja).eq('ambiente', amb).eq('ativo', true).in('papel', ['servicos', 'vendas'])
       const emissor = (emissores ?? []).find((e) => e.papel === 'servicos') ?? (emissores ?? []).find((e) => e.papel === 'vendas')
       if (!emissor) return erro('Nenhum CNPJ configurado para emitir nota nesta loja.')
       const chave = await chaveDoEmissor(emissor.id)
-      const empresa = await spedy.empresaNfse(amb, chave, emissor.fornecedor_empresa_id)
-      if (empresa.cidadeIbge.length !== 7) return erro('O cadastro do CNPJ na Spedy está sem o código IBGE da cidade. Fale com o suporte.')
+      // Cadastro da empresa na Spedy. A chave do CNPJ emite, mas pode não ter permissão de ler o cadastro: aí a cidade
+      // e os CNAEs vêm da consulta pública do CNPJ (BrasilAPI) e o regime, da configuração fiscal da loja.
+      const cnaeFmt = (c: unknown) => String(c ?? '').replace(/\D/g, '').replace(/^(\d{4})(\d)(\d{2})$/, '$1-$2/$3')
+      const empresa = await spedy.empresaNfse(amb, chave, emissor.fornecedor_empresa_id).catch(async () => {
+        const doc = String(emissor.cnpj ?? '').replace(/\D/g, '')
+        if (doc.length !== 14) return null
+        try {
+          const r = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${doc}`, { signal: AbortSignal.timeout(10000) })
+          if (!r.ok) return null
+          const j = await r.json() as { codigo_municipio_ibge?: number; municipio?: string; uf?: string; cnae_fiscal?: number; cnaes_secundarios?: { codigo?: number }[] }
+          return {
+            cidadeIbge: String(j.codigo_municipio_ibge ?? ''), cidade: j.municipio ?? null, uf: j.uf ?? null, regime: null as string | null,
+            cnaes: [
+              ...(j.cnae_fiscal ? [{ codigo: cnaeFmt(j.cnae_fiscal), principal: true }] : []),
+              ...(j.cnaes_secundarios ?? []).filter((c) => c.codigo).map((c) => ({ codigo: cnaeFmt(c.codigo), principal: false })),
+            ],
+          }
+        } catch { return null }
+      })
+      if (!empresa) return erro('Não consegui descobrir a cidade do CNPJ da loja. Tente de novo em alguns minutos.')
+      if (empresa.cidadeIbge.length !== 7) return erro('Não achei o código IBGE da cidade do CNPJ da loja. Fale com o suporte.')
       const [municipio, config] = await Promise.all([
         spedy.municipioNfse(amb, empresa.cidadeIbge),
         spedy.configNfseEmpresa(amb, chave, emissor.fornecedor_empresa_id).catch(() => null),
