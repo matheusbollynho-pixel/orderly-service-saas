@@ -7,6 +7,7 @@ import { sendWhatsAppText } from '@/lib/whatsappService';
 import { useStore } from '@/contexts/StoreContext';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { ErroConferirFiscal, chamarFiscal, deveEmitirAuto, formasDaNotaAuto, type FiscalAuto } from '@/lib/fiscal';
+import { notaDoFiadoNaVenda } from '@/lib/notaAuto';
 
 export interface FiadoItem {
   desc: string;
@@ -141,6 +142,8 @@ export function useFiados() {
 
     setFiados(prev => [data as Fiado, ...prev]);
     toast.success('Fiado registrado!');
+    // "Fiado (crediário)" marcado na nota automática: NFC-e na hora da venda, resto em crediário
+    void notaDoFiadoNaVenda(storeId, (data as unknown as Fiado).id);
     return data as Fiado;
   };
 

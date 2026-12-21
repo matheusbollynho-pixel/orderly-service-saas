@@ -306,8 +306,8 @@ export function useServiceOrders() {
       // retornando dados antigos e revertendo estados locais (checkbox, assinatura).
     },
     onSuccess: async (data: Partial<ServiceOrder> | null, variables: Partial<ServiceOrder> & { id: string }) => {
-      // OS ficou pronta/entregue: nota automática das peças, se a loja ligou e a OS está quitada (o servidor confere)
-      if (variables.status === 'concluida' || variables.status === 'concluida_entregue') {
+      // OS entregue: nota automática das peças, se a forma de pagamento estiver marcada e a OS quitada (o servidor confere)
+      if (variables.status === 'concluida_entregue') {
         void notaAutomatica(storeId, { order_id: variables.id }, undefined, () => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
       }
       queryClient.setQueryData(['service-orders'], (old: ServiceOrder[] | undefined) => {
@@ -570,7 +570,7 @@ export function useServiceOrders() {
       queryClient.invalidateQueries({ queryKey: ['cash-flow-summary'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow-period'] });
       toast.success('Pagamento registrado!');
-      // Nota automática no ato do pagamento: o servidor só emite se a OS ficou quitada e está pronta/entregue
+      // Último pagamento de OS já entregue: o servidor só emite se a OS está entregue e quitada
       void notaAutomatica(storeId, { order_id: vars.order_id }, undefined, () => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
     },
     onError: (error: Error | unknown) => {

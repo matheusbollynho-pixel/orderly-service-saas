@@ -201,6 +201,8 @@ export const FORMAS_NOTA_AUTO: { v: string; nome: string }[] = [
   { v: 'cartao_credito', nome: 'Cartão de crédito' },
   { v: 'cartao_debito', nome: 'Cartão de débito' },
   { v: 'transferencia', nome: 'Transferência' },
+  // Venda fiado: nota NA VENDA com o valor todo (resto como crediário); os pagamentos depois não geram nota
+  { v: 'fiado', nome: 'Fiado (crediário)' },
 ];
 
 /** Forma gravada na venda → código da lista acima (vendas antigas têm 'cartao', 'credito', 'debito'). */
@@ -220,8 +222,11 @@ export function formasDaNotaAuto(settings: { fiscal_auto_formas?: string[] | nul
   return [];
 }
 
-/** A venda finalizada deve gerar NFC-e sozinha? Sim se QUALQUER parte do pagamento for de uma forma marcada. */
+/**
+ * A venda finalizada deve gerar NFC-e sozinha? Sim se QUALQUER parte do pagamento for de uma forma marcada.
+ * A parte em fiado não conta aqui: a nota da venda fiado sai pela tela Fiados (notaDoFiadoNaVenda).
+ */
 export function deveEmitirAuto(marcadas: string[] | null | undefined, formas: string[]): boolean {
   if (!marcadas?.length) return false;
-  return formas.some((f) => formaNormal(f).some((x) => marcadas.includes(x)));
+  return formas.some((f) => formaNormal(f).some((x) => x !== 'fiado' && marcadas.includes(x)));
 }

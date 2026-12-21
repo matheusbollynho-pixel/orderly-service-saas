@@ -6,13 +6,15 @@
 //   { acao: 'atualizar', nota_id }
 //   { acao: 'cancelar', nota_id, motivo }   (mín. 15 caracteres; quem pode estornar)
 //   { acao: 'emitir_nfce_fiado', fiado_id, auto? }  nota do que o fiado já pagou (auto = só formas marcadas na loja)
+//   { acao: 'emitir_nfce_fiado', fiado_id, venda: true, auto? }  nota NA VENDA fiado: todas as peças, resto em crediário
+//     (auto: só se a loja marcou 'fiado' na nota automática)
 //   { acao: 'resumo_nota_fiado', fiado_id }         o que já tem nota, crédito e quanto falta para fechar itens
 //   Chamada interna (aviso de pagamento do Asaas): chave de serviço + store_id no corpo, só emitir_nfce_fiado.
 // A loja é sempre a do usuário logado; módulo fiscal precisa estar ligado na loja.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { strToU8, zipSync } from 'https://esm.sh/fflate@0.8.2'
 import { pecasDaOs, qtdDoTexto, servicosDaOs } from '../_shared/fiscal/os.ts'
-import { liquidoPorUnidade, montarNotaFiado, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
+import { liquidoPorUnidade, montarNotaFiado, montarNotaFiadoVenda, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
 import { checkupFiscal } from '../_shared/fiscal/conferente.ts'
 import { agoraBrasilia, autorizadosXml, documentoValido, itemComSt, montarNfce, montarNfe, montarNfse, spedy, type ConfigNfse, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
 import { lerXmlNota, montarDevolucao, somarDevolvidos, type NotaLida } from '../_shared/fiscal/devolucao.ts'
@@ -201,7 +203,7 @@ Deno.serve(async (req) => {
       const s = (forma || '').toLowerCase()
       const cods = /credito|crédito/.test(s) ? ['cartao_credito'] : /debito|débito/.test(s) ? ['cartao_debito']
         : /^cart(a|ã)o$/.test(s) ? ['cartao_credito', 'cartao_debito'] : [s]
-      return cods.some((x) => marcadas.includes(x))
+      return cods.some((x) => x !== 'fiado' && marcadas.includes(x)) // fiado tem nota própria (emitir_nfce_fiado)
     }
     // Nota de mercadoria (peças). A NFS-e (mão de obra) da mesma OS é outra nota e não trava estas.
     const DE_PRODUTO = ['nfce', 'nfe']
@@ -217,8 +219,9 @@ Deno.serve(async (req) => {
       itens: ItemVenda[]; desconto: number; formas: { forma: string; valor: number }[]; cpf: string | null; online: boolean
       /** Vai nas informações complementares da nota, ex.: "Venda #0283" (OS não tem número curto) */
       ref: string | null
-      /** OS: quanto ainda falta pagar (a automática só emite OS quitada) */
+      /** OS: quanto ainda falta pagar e se já foi entregue (a automática só emite OS entregue e quitada) */
       falta?: number
+      entregue?: boolean
     }
     const num = (v: unknown) => Number(v) || 0
     const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
@@ -294,7 +297,7 @@ Deno.serve(async (req) => {
         const totalOs = (os.materials ?? []).reduce((s: number, m: { valor: number | null; quantidade: string | number | null }) => s + num(m.valor) * qtdDoTexto(m.quantidade), 0)
         const quitado = (os.payments ?? []).reduce((s: number, x: { amount: number | null; discount_amount: number | null }) => s + num(x.amount) + num(x.discount_amount), 0)
         return {
-          falta: r2(totalOs - quitado),
+          falta: r2(totalOs - quitado), entregue: os.status === 'concluida_entregue',
           coluna: 'order_id', id: os.id, origem: 'os', nome: 'OS', itens: await itensComFiscal(pc.linhas), desconto: pc.descontoPecas,
           formas: pc.formas.length ? pc.formas : [{ forma: 'dinheiro', valor: 0 }], cpf: os.client_cpf ?? null, online: false, ref: null,
         }
@@ -377,6 +380,7 @@ Deno.serve(async (req) => {
       if (autoNfce) {
         const marcadas = (Array.isArray(cfg.fiscal_auto_formas) ? cfg.fiscal_auto_formas : []) as string[]
         if (!fonte.formas.some((f) => num(f.valor) > 0 && formaMarcada(f.forma, marcadas))) return pulou('Forma de pagamento não marcada para nota automática.')
+        if (fonte.origem === 'os' && !fonte.entregue) return pulou('OS ainda não foi entregue.')
         if (fonte.origem === 'os' && (fonte.falta ?? 0) > 0.009) return pulou('OS ainda não está quitada.')
       }
       if (fonte.online && fonte.origem !== 'caixa') {
@@ -450,6 +454,7 @@ Deno.serve(async (req) => {
       if (!fiado) return erro('Fiado não encontrado.')
       // Automática (depois de um pagamento): fiado que não dá nota só é pulado, sem erro na tela
       const auto = String(p.auto) === 'true'
+      const naVenda = String(p.venda) === 'true'
       const semNota = (msg: string) => auto ? resp({ nota: null, pulou: msg }) : erro(msg)
 
       // Itens de peça do fiado (com o desconto da venda/OS) e todo dinheiro que entrou para ele
@@ -554,6 +559,7 @@ Deno.serve(async (req) => {
       }
 
       if (auto && !marcadas.length) return resp({ nota: null, pulou: 'Nenhuma forma de pagamento marcada para nota automática.' })
+      if (auto && naVenda && !marcadas.includes('fiado')) return resp({ nota: null, pulou: 'Fiado não está marcado na nota automática.' })
       const { data: emissor } = await admin.from('fiscal_emissores').select('id, uf')
         .eq('store_id', loja).eq('papel', 'vendas').eq('ambiente', amb).eq('ativo', true).maybeSingle()
       if (!emissor) return erro('Nenhum CNPJ de vendas configurado para emitir nota nesta loja.')
@@ -582,9 +588,14 @@ Deno.serve(async (req) => {
         if (error) return erro(error.code === '23505' ? 'Outra nota deste fiado está sendo montada agora. Tente de novo em instantes.' : error.message)
         notaId = nova.id
         notas = await lerNotas()
-        const r = montarNotaFiado({ itens, pagamentos, notas: feitas(notas.filter((n) => n.id !== notaId)), formas: auto ? marcadas : null })
+        const anteriores = feitas(notas.filter((n) => n.id !== notaId))
+        const r = naVenda
+          ? { nota: montarNotaFiadoVenda({ fiadoId: fiado.id, itens, pagamentos, notas: anteriores }), sobra: 0, proximos: [] as number[], pendentes: [] as { descricao: string; quantidade: number; valor: number }[] }
+          : montarNotaFiado({ itens, pagamentos, notas: anteriores, formas: auto ? marcadas : null })
         if (!r.nota) {
           await admin.from('notas_fiscais').delete().eq('id', notaId)
+          // Todas as peças já têm nota (ex.: saiu a nota na venda fiado): o pagamento não gera outra
+          if (naVenda || !r.pendentes.length) return resp({ nota: null, pulou: 'Todas as peças deste fiado já têm nota.' })
           return resp({ nota: null, sobra: r.sobra, proximos: r.proximos, pendentes: r.pendentes })
         }
         conteudo = {

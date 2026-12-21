@@ -189,6 +189,50 @@ export function montarNotaFiado(p: {
   return { nota, sobra: saldo, proximos, pendentes }
 }
 
+/**
+ * Nota do fiado NA VENDA (loja marcou "Fiado (crediário)" na nota automática): o ICMS nasce na saída da mercadoria,
+ * então sai uma nota só com TODAS as peças que ainda não têm nota, no valor todo. Formas: o que já foi pago de peças
+ * (entrada), na ordem, e o resto como 'fiado' (vai para a SEFAZ como cartão da loja / crediário, tPag 05).
+ * Depois dela os pagamentos do fiado não geram nota: não sobra peça sem nota.
+ */
+export function montarNotaFiadoVenda(p: {
+  fiadoId: string
+  itens: ItemFiadoNota[]
+  pagamentos: PagamentoFiadoNota[]
+  notas: NotaFiadoFeita[]
+}): NotaFiadoMontada | null {
+  const totalPecas = r2(p.itens.reduce((s, i) => s + i.quantidade * i.liquidoUnitario, 0))
+  const usado = new Map<string, number>()
+  const jaNotado = new Map<string, number>()
+  for (const n of p.notas) {
+    for (const x of n.pagamentos) usado.set(x.ref, r2((usado.get(x.ref) ?? 0) + x.valor))
+    for (const x of n.itens) jaNotado.set(x.chave, (jaNotado.get(x.chave) ?? 0) + x.quantidade)
+  }
+  const escolhidos = p.itens
+    .map((i) => ({ i, q: r2(Math.max(i.quantidade - (jaNotado.get(i.chave) ?? 0), 0)) }))
+    .filter((x) => x.q > 1e-9 && x.i.liquidoUnitario > 0)
+  if (!escolhidos.length) return null
+  const bruto = r2(escolhidos.reduce((s, x) => s + x.q * x.i.valorUnitario, 0))
+  const liquido = r2(escolhidos.reduce((s, x) => s + x.q * x.i.liquidoUnitario, 0))
+  const valor = r2(bruto - r2(bruto - liquido))
+  // Entrada já paga (parte de peças, todas as formas), na ordem; o que falta é o crediário
+  let resto = valor
+  const pagamentos: NotaFiadoMontada['pagamentos'] = []
+  for (const c of parteDePecas(p.pagamentos, totalPecas)) {
+    if (resto <= 0) break
+    const v = r2(Math.min(Math.max(r2(c.pecas - (usado.get(c.ref) ?? 0)), 0), resto))
+    if (v > 0) pagamentos.push({ ref: c.ref, forma: c.forma, valor: v })
+    resto = r2(resto - v)
+  }
+  if (resto > 0) pagamentos.push({ ref: `fiado:${p.fiadoId}`, forma: 'fiado', valor: resto })
+  return {
+    itens: escolhidos.map((x) => ({ chave: x.i.chave, descricao: x.i.descricao, quantidade: x.q, valorUnitario: x.i.valorUnitario, productId: x.i.productId })),
+    desconto: r2(bruto - liquido),
+    valor,
+    pagamentos,
+  }
+}
+
 /** Desconto da venda/OS espalhado nos itens de peça pelo peso de cada um: preço líquido por unidade. */
 export function liquidoPorUnidade(valorUnitario: number, descontoTotal: number, brutoTotal: number): number {
   if (!(brutoTotal > 0) || !(descontoTotal > 0)) return valorUnitario

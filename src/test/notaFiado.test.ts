@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { montarNotaFiado, parteDePecas, type ItemFiadoNota, type PagamentoFiadoNota } from '../../supabase/functions/_shared/fiscal/notaFiado';
+import { montarNotaFiado, montarNotaFiadoVenda, parteDePecas, type ItemFiadoNota, type PagamentoFiadoNota } from '../../supabase/functions/_shared/fiscal/notaFiado';
 
 const item = (chave: string, valor: number, quantidade = 1): ItemFiadoNota => ({
   chave, descricao: chave, quantidade, valorUnitario: valor, liquidoUnitario: valor, productId: null,
@@ -94,5 +94,44 @@ describe('parte de peças de cada pagamento', () => {
   });
   it('Asaas de peças conta inteiro e ocupa o espaço das peças', () => {
     expect(parteDePecas([pag('a', 50, 'pix', 'pecas', '1'), pag('b', 60, 'dinheiro', null, '2')], 90).map((x) => x.pecas)).toEqual([50, 40]);
+  });
+});
+
+describe('nota do fiado NA VENDA (Fiado marcado): todas as peças, resto em crediário', () => {
+  const itens = [item('A', 40), item('B', 50)];
+
+  it('sem entrada: nota de 90 toda em fiado (crediário)', () => {
+    const n = montarNotaFiadoVenda({ fiadoId: 'f1', itens, pagamentos: [], notas: [] });
+    expect(n?.itens.map((i) => i.chave)).toEqual(['A', 'B']);
+    expect(n?.valor).toBe(90);
+    expect(n?.pagamentos).toEqual([{ ref: 'fiado:f1', forma: 'fiado', valor: 90 }]);
+  });
+
+  it('entrada de 30 no Pix: Pix 30 + crediário 60', () => {
+    const n = montarNotaFiadoVenda({ fiadoId: 'f1', itens, pagamentos: [pag('e1', 30, 'pix')], notas: [] });
+    expect(n?.valor).toBe(90);
+    expect(n?.pagamentos).toEqual([{ ref: 'e1', forma: 'pix', valor: 30 }, { ref: 'fiado:f1', forma: 'fiado', valor: 60 }]);
+  });
+
+  it('depois da nota da venda, os pagamentos do fiado não geram outra nota', () => {
+    const venda = montarNotaFiadoVenda({ fiadoId: 'f1', itens, pagamentos: [], notas: [] })!;
+    const feita = { itens: venda.itens.map((i) => ({ chave: i.chave, quantidade: i.quantidade })), pagamentos: venda.pagamentos.map((x) => ({ ref: x.ref, valor: x.valor })) };
+    const r = montarNotaFiado({ itens, pagamentos: [pag('p1', 60, 'cartao')], notas: [feita], formas: null });
+    expect(r.nota).toBeNull();
+    expect(r.pendentes).toEqual([]);
+    expect(montarNotaFiadoVenda({ fiadoId: 'f1', itens, pagamentos: [], notas: [feita] })).toBeNull();
+  });
+
+  it('desconto: nota com preço cheio e desconto, formas fecham com o valor', () => {
+    const comDesc = [{ ...item('A', 100), liquidoUnitario: 90 }];
+    const n = montarNotaFiadoVenda({ fiadoId: 'f2', itens: comDesc, pagamentos: [pag('e1', 20)], notas: [] });
+    expect(n?.desconto).toBe(10);
+    expect(n?.valor).toBe(90);
+    expect(n?.pagamentos.reduce((s, x) => s + x.valor, 0)).toBe(90);
+  });
+
+  it('entrada maior que as peças (serviço pago junto): só a parte das peças, sem crediário', () => {
+    const n = montarNotaFiadoVenda({ fiadoId: 'f3', itens, pagamentos: [pag('e1', 150, 'pix')], notas: [] });
+    expect(n?.pagamentos).toEqual([{ ref: 'e1', forma: 'pix', valor: 90 }]);
   });
 });
