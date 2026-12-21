@@ -201,7 +201,7 @@ export const FORMAS_NOTA_AUTO: { v: string; nome: string }[] = [
   { v: 'cartao_credito', nome: 'Cartão de crédito' },
   { v: 'cartao_debito', nome: 'Cartão de débito' },
   { v: 'transferencia', nome: 'Transferência' },
-  // Venda fiado: nota NA VENDA com o valor todo (resto como crediário); os pagamentos depois não geram nota
+  // Venda fiado: nota NA VENDA com o valor todo (resto como Pagamento posterior); os pagamentos depois vão nela como ECONF
   { v: 'fiado', nome: 'Fiado (crediário)' },
 ];
 

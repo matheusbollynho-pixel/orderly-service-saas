@@ -192,8 +192,9 @@ export function montarNotaFiado(p: {
 /**
  * Nota do fiado NA VENDA (loja marcou "Fiado (crediário)" na nota automática): o ICMS nasce na saída da mercadoria,
  * então sai uma nota só com TODAS as peças que ainda não têm nota, no valor todo. Formas: o que já foi pago de peças
- * (entrada), na ordem, e o resto como 'fiado' (vai para a SEFAZ como cartão da loja / crediário, tPag 05).
- * Depois dela os pagamentos do fiado não geram nota: não sobra peça sem nota.
+ * (entrada), na ordem, e o resto como 'fiado' (vai para a SEFAZ como Pagamento posterior, tPag 91 — IT 2024.002).
+ * Depois dela os pagamentos do fiado não geram nota: cada um é informado nessa nota pelo evento de conciliação
+ * financeira (ECONF), ver recebimentosDoCrediario.
  */
 export function montarNotaFiadoVenda(p: {
   fiadoId: string
@@ -231,6 +232,35 @@ export function montarNotaFiadoVenda(p: {
     valor,
     pagamentos,
   }
+}
+
+/**
+ * Recebimentos do fiado a informar (ECONF) na nota da venda, que levou o resto como Pagamento posterior.
+ * Só a parte de PEÇAS de cada pagamento (a mão de obra não está nesta nota), na ordem de entrada, sem passar do
+ * valor que ficou para depois. Pagamento que já entrou na própria nota (entrada) ou que já foi informado fica de fora.
+ */
+export function recebimentosDoCrediario(p: {
+  itens: ItemFiadoNota[]
+  pagamentos: PagamentoFiadoNota[]
+  notaVenda: { pagamentos: { ref: string; forma: string; valor: number }[] }
+  informados: { ref: string; valor: number }[]
+}): { ref: string; forma: string; valor: number; quando: string }[] {
+  const posterior = r2(p.notaVenda.pagamentos.filter((x) => x.forma === 'fiado').reduce((s, x) => s + (Number(x.valor) || 0), 0))
+  let falta = r2(posterior - p.informados.reduce((s, x) => s + (Number(x.valor) || 0), 0))
+  if (falta <= 0) return []
+  const naNota = new Map<string, number>()
+  for (const x of p.notaVenda.pagamentos) naNota.set(x.ref, r2((naNota.get(x.ref) ?? 0) + (Number(x.valor) || 0)))
+  const jaInformado = new Set(p.informados.map((x) => x.ref))
+  const totalPecas = r2(p.itens.reduce((s, i) => s + i.quantidade * i.liquidoUnitario, 0))
+  const saida: { ref: string; forma: string; valor: number; quando: string }[] = []
+  for (const c of parteDePecas(p.pagamentos, totalPecas)) {
+    if (falta <= 0) break
+    if (jaInformado.has(c.ref)) continue
+    const v = r2(Math.min(Math.max(r2(c.pecas - (naNota.get(c.ref) ?? 0)), 0), falta))
+    if (v > 0) saida.push({ ref: c.ref, forma: c.forma, valor: v, quando: c.quando })
+    falta = r2(falta - v)
+  }
+  return saida
 }
 
 /** Desconto da venda/OS espalhado nos itens de peça pelo peso de cada um: preço líquido por unidade. */

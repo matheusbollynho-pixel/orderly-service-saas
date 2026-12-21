@@ -110,10 +110,46 @@ export function formaSpedy(forma: string): string {
   if (f === 'pix') return 'pix'
   if (f === 'cartao_debito' || f === 'debito') return 'debitCard'
   if (f.startsWith('cartao') || f === 'credito') return 'creditCard'
-  if (f === 'fiado') return 'storeCredit'
+  if (f === 'fiado') return 'deferredPayment' // resto do fiado: Pagamento posterior (tPag 91); cada recebimento vai por ECONF
   if (f === 'boleto') return 'billetBanking'
   if (f === 'transferencia') return 'bankTransfer'
   return 'other'
+}
+
+/** Recebimento informado na nota (evento de conciliação financeira, ECONF 110750) */
+export interface RecebimentoConciliar { forma: string; valor: number; quando: string }
+
+/** Corpo do POST /v1/consumer-invoices/{id}/events para informar recebimentos de uma nota com Pagamento posterior. */
+export function montarConciliacao(recebimentos: RecebimentoConciliar[]) {
+  const lista = recebimentos.filter((x) => x.valor > 0)
+  if (!lista.length || lista.length > 100) throw new Error('A conciliação precisa de 1 a 100 recebimentos.')
+  return {
+    type: 'financialReconciliation',
+    financialReconciliation: {
+      payments: lista.map((x) => {
+        const method = formaSpedy(x.forma)
+        return {
+          method,
+          ...(method === 'other' ? { description: (x.forma || 'Outro').slice(0, 60) } : {}),
+          amount: r2(x.valor),
+          date: dataBrasilia(x.quando) ?? new Date().toISOString(),
+        }
+      }),
+    },
+  }
+}
+
+export type StatusEvento = 'processando' | 'registrado' | 'rejeitado' | 'cancelado'
+/** Situação do evento na Spedy → nossa */
+export function statusEvento(s: unknown): StatusEvento {
+  const v = String(s ?? '').toLowerCase()
+  return v === 'registered' ? 'registrado' : v === 'rejected' ? 'rejeitado' : v === 'canceled' ? 'cancelado' : 'processando'
+}
+export interface RetornoEvento { idFornecedor: string; status: StatusEvento; protocolo: string | null; motivo: string | null }
+function lerEvento(d: Record<string, unknown>): RetornoEvento {
+  const codigo = d.code != null ? String(d.code) : ''
+  const texto = d.message != null ? String(d.message).replace(/\s+/g, ' ').trim() : ''
+  return { idFornecedor: String(d.id), status: statusEvento(d.status), protocolo: (d.protocol as string) || null, motivo: texto ? `${codigo ? codigo + ' - ' : ''}${texto}` : null }
 }
 
 /** Monta o corpo do POST /v1/consumer-invoices. Lança erro com mensagem clara se faltar dado fiscal. */
@@ -630,6 +666,13 @@ async function enviarCertificado(amb: Ambiente, chave: string, empresaId: string
 export const spedy = {
   emitirNfce: async (amb: Ambiente, chave: string, corpo: unknown) => lerNota(await chamar(amb, chave, 'POST', '/consumer-invoices', corpo)),
   consultarNfce: async (amb: Ambiente, chave: string, id: string) => lerNota(await chamar(amb, chave, 'GET', `/consumer-invoices/${id}`)),
+  /** Envia evento do emitente (ex.: ECONF) para NFC-e autorizada. Assíncrono: volta 'processando'. */
+  eventoNfce: async (amb: Ambiente, chave: string, id: string, corpo: unknown) => lerEvento(await chamar(amb, chave, 'POST', `/consumer-invoices/${id}/events`, corpo)),
+  /** Eventos da NFC-e (para saber se o ECONF foi registrado ou rejeitado) */
+  eventosNfce: async (amb: Ambiente, chave: string, id: string) => {
+    const d = await chamar(amb, chave, 'GET', `/consumer-invoices/${id}/events`) as unknown
+    return (Array.isArray(d) ? d : []).map((x) => lerEvento(x as Record<string, unknown>))
+  },
   cancelarNfce: async (amb: Ambiente, chave: string, id: string, motivo: string) => {
     await chamar(amb, chave, 'DELETE', `/consumer-invoices/${id}`, { reason: motivo })
   },

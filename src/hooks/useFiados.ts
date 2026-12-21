@@ -218,11 +218,19 @@ export function useFiados() {
     }
 
     toast.success('Pagamento registrado!');
-    // Nota fiscal do que este pagamento cobriu: só se a forma estiver marcada em Configurações › Nota fiscal
+    // Nota fiscal do que este pagamento cobriu: só se a forma estiver marcada em Configurações › Nota fiscal.
+    // Com "Fiado (crediário)" marcado, o fiado já teve nota na venda: o servidor informa este recebimento nela (ECONF).
     const cfgFiscal = storeSettings as { fiscal_ativo?: boolean; fiscal_auto?: FiscalAuto; fiscal_auto_formas?: string[] | null } | null;
-    if (cfgFiscal?.fiscal_ativo && deveEmitirAuto(formasDaNotaAuto(cfgFiscal), [method])) {
-      chamarFiscal<{ status?: string; motivo?: string | null; valor?: number; sobra?: number; pulou?: string }>({ acao: 'emitir_nfce_fiado', fiado_id, auto: true })
+    const formasAuto = cfgFiscal ? formasDaNotaAuto(cfgFiscal) : [];
+    if (cfgFiscal?.fiscal_ativo && (deveEmitirAuto(formasAuto, [method]) || formasAuto.includes('fiado'))) {
+      chamarFiscal<{ status?: string; motivo?: string | null; valor?: number; sobra?: number; pulou?: string; conciliacao?: { valor: number; status: string; motivo: string | null }[] }>({ acao: 'emitir_nfce_fiado', fiado_id, auto: true, forma: method })
         .then((r) => {
+          if (r.conciliacao) {
+            const ruim = r.conciliacao.find((x) => x.status === 'rejeitado' || x.status === 'erro');
+            if (ruim) toast.error(`Recebimento não foi informado na nota da venda: ${ruim.motivo ?? 'tente de novo pelo menu do fiado'}`);
+            else if (r.conciliacao.length) toast.success(`Recebimento de R$ ${r.conciliacao.reduce((s, x) => s + x.valor, 0).toFixed(2)} informado à SEFAZ na nota da venda.`);
+            return;
+          }
           if (r.pulou) return; // fiado sem peça (só serviço, avulso sem produto) ou que já teve nota normal
           if (!r.status) {
             if ((r.sobra ?? 0) > 0) toast.info(`Sem nota fiscal ainda: R$ ${(r.sobra ?? 0).toFixed(2)} de crédito, não fecha uma peça inteira.`);

@@ -18,7 +18,24 @@ export interface ResumoNotaFiado {
   pendentes: { descricao: string; quantidade: number; valor: number }[];
   formas_auto: string[];
   notas: { id: string; status: StatusNota; numero: number | null; valor: number | null; created_at: string }[];
+  /** Fiado com nota NA VENDA (resto como Pagamento posterior): recebimentos informados nela por ECONF */
+  conciliacao?: {
+    nota_venda_id: string;
+    nota_autorizada: boolean;
+    posterior: number;
+    eventos: { forma: string; valor: number; status: string; motivo: string | null; created_at: string }[];
+    a_informar: number;
+  } | null;
 }
+
+const STATUS_EVENTO: Record<string, { nome: string; cor: string }> = {
+  enviando: { nome: 'Enviando', cor: 'text-amber-500' },
+  processando: { nome: 'Aguardando SEFAZ', cor: 'text-amber-500' },
+  registrado: { nome: 'Registrado', cor: 'text-emerald-500' },
+  rejeitado: { nome: 'Recusado', cor: 'text-red-500' },
+  erro: { nome: 'Erro no envio', cor: 'text-red-500' },
+  cancelado: { nome: 'Cancelado', cor: 'text-muted-foreground' },
+};
 
 export function useResumoNotaFiado(fiadoId: string | null | undefined, ativo: boolean) {
   return useQuery({
@@ -61,8 +78,13 @@ export function NotaFiscalFiadoDialog({ fiadoId, cliente, onClose }: { fiadoId: 
     if (!fiadoId) return;
     setEmitindo(true);
     try {
-      const r = await chamarFiscal<{ status?: StatusNota; motivo?: string | null; valor?: number; reenviada?: boolean; nota?: null }>({ acao: 'emitir_nfce_fiado', fiado_id: fiadoId });
-      if (!r.status) toast.info('O que foi pago ainda não fecha uma peça inteira. Fica de crédito para a próxima nota.');
+      const r = await chamarFiscal<{ status?: StatusNota; motivo?: string | null; valor?: number; reenviada?: boolean; nota?: null; pulou?: string; conciliacao?: { valor: number; status: string; motivo: string | null }[] }>({ acao: 'emitir_nfce_fiado', fiado_id: fiadoId });
+      if (r.conciliacao) {
+        const ruim = r.conciliacao.find((x) => x.status === 'rejeitado' || x.status === 'erro');
+        if (ruim) toast.error(`Recebimento não foi informado: ${ruim.motivo ?? 'tente de novo'}`);
+        else toast.success(`${brl(r.conciliacao.reduce((s, x) => s + x.valor, 0))} informado à SEFAZ na nota da venda.`);
+      } else if (r.pulou) toast.info(r.pulou);
+      else if (!r.status) toast.info('O que foi pago ainda não fecha uma peça inteira. Fica de crédito para a próxima nota.');
       else if (r.status === 'autorizada') toast.success(`Nota fiscal de ${brl(r.valor)} emitida${r.reenviada ? ' (reenvio da que tinha dado erro)' : ''}.`);
       else if (r.status === 'rejeitada') toast.error(`Nota fiscal recusada: ${r.motivo ?? 'veja em Notas fiscais'}`);
       else toast.success('Nota fiscal enviada. Aguardando a SEFAZ...');
@@ -119,10 +141,36 @@ export function NotaFiscalFiadoDialog({ fiadoId, cliente, onClose }: { fiadoId: 
                 {data.proximos.length > 0 && <p className="mt-1">Para fechar a próxima peça, o cliente paga: <strong>{data.proximos.map(brl).join(' · ')}</strong></p>}
               </div>
             )}
-            <Button className="w-full" disabled={!data.prevista || emitindo} onClick={emitir}>
+            {data.conciliacao && (
+              <div className="rounded-md border border-border p-2 text-xs space-y-1">
+                <p className="font-medium text-sm">Pagamento posterior: {brl(data.conciliacao.posterior)}</p>
+                <p className="text-muted-foreground">A nota saiu na venda. Cada pagamento depois é informado à SEFAZ nessa mesma nota (conciliação financeira), sem nota nova.</p>
+                {data.conciliacao.eventos.length > 0 && (
+                  <ul className="space-y-0.5">
+                    {data.conciliacao.eventos.map((e, k) => (
+                      <li key={k} className="flex justify-between gap-2">
+                        <span>{new Date(e.created_at).toLocaleDateString('pt-BR')} · {e.forma}</span>
+                        <span>{brl(e.valor)} · <span className={STATUS_EVENTO[e.status]?.cor} title={e.motivo ?? undefined}>{STATUS_EVENTO[e.status]?.nome ?? e.status}</span></span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {data.conciliacao.eventos.some((e) => e.status === 'rejeitado' || e.status === 'erro') && (
+                  <p className="text-red-500">{data.conciliacao.eventos.filter((e) => e.motivo && (e.status === 'rejeitado' || e.status === 'erro')).slice(-1)[0]?.motivo}</p>
+                )}
+                {!data.conciliacao.nota_autorizada && <p className="text-amber-500">A nota da venda ainda não foi autorizada: os recebimentos são informados depois.</p>}
+                {data.conciliacao.a_informar > 0 && data.conciliacao.nota_autorizada && (
+                  <Button size="sm" variant="outline" className="w-full" disabled={emitindo} onClick={emitir}>
+                    {emitindo ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <FileText className="h-4 w-4 mr-1" />}
+                    Informar {brl(data.conciliacao.a_informar)} na nota da venda
+                  </Button>
+                )}
+              </div>
+            )}
+            {!data.conciliacao && <Button className="w-full" disabled={!data.prevista || emitindo} onClick={emitir}>
               {emitindo ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <FileText className="h-4 w-4 mr-1" />}
               {data.prevista ? `Emitir nota de ${brl(data.prevista.valor)}` : 'Emitir nota'}
-            </Button>
+            </Button>}
           </div>
         )}
       </DialogContent>

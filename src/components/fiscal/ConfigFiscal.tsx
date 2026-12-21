@@ -160,7 +160,7 @@ export function ConfigFiscal() {
             ? 'Nada marcado: a nota só sai pelo botão "Emitir nota fiscal" na venda, ou em lote em Mais › Notas fiscais.'
             : 'Vale para venda no balcão, OS (peças, quando a OS é marcada como entregue e está paga por inteiro), venda lançada no caixa e pagamento de fiado. Pago em mais de uma forma: sai a nota do valor todo se qualquer parte for de uma forma marcada. Mão de obra não entra: vai na nota de serviço.'}
           {auto.includes('fiado')
-            ? ' Fiado marcado: a nota sai na hora da venda fiado, com o valor todo (a entrada na forma paga e o resto como crediário); os pagamentos depois não geram outra nota.'
+            ? ' Fiado marcado: a nota sai na hora da venda fiado, com o valor todo (a entrada na forma paga e o resto como "Pagamento posterior"); cada pagamento depois é informado à SEFAZ na mesma nota (conciliação financeira), sem nota nova.'
             : ' Fiado desmarcado: a nota do fiado sai a cada pagamento, das peças que o valor pago cobre.'}
         </p>
         {autoMudou && <p className="text-xs text-amber-400">Alteração ainda não salva.</p>}

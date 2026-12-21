@@ -5,7 +5,8 @@
 //     o que não dá para emitir (OS em serviço, já tem nota, forma não marcada) volta como { pulou } sem erro
 //   { acao: 'atualizar', nota_id }
 //   { acao: 'cancelar', nota_id, motivo }   (mín. 15 caracteres; quem pode estornar)
-//   { acao: 'emitir_nfce_fiado', fiado_id, auto? }  nota do que o fiado já pagou (auto = só formas marcadas na loja)
+//   { acao: 'emitir_nfce_fiado', fiado_id, auto?, forma? }  nota do que o fiado já pagou (auto = só formas marcadas na loja);
+//     se o fiado já teve nota NA VENDA, informa os recebimentos novos nela (ECONF) em vez de emitir nota
 //   { acao: 'emitir_nfce_fiado', fiado_id, venda: true, auto? }  nota NA VENDA fiado: todas as peças, resto em crediário
 //     (auto: só se a loja marcou 'fiado' na nota automática)
 //   { acao: 'resumo_nota_fiado', fiado_id }         o que já tem nota, crédito e quanto falta para fechar itens
@@ -14,9 +15,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { strToU8, zipSync } from 'https://esm.sh/fflate@0.8.2'
 import { pecasDaOs, qtdDoTexto, servicosDaOs } from '../_shared/fiscal/os.ts'
-import { liquidoPorUnidade, montarNotaFiado, montarNotaFiadoVenda, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
+import { liquidoPorUnidade, montarNotaFiado, montarNotaFiadoVenda, recebimentosDoCrediario, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
 import { checkupFiscal } from '../_shared/fiscal/conferente.ts'
-import { agoraBrasilia, autorizadosXml, documentoValido, itemComSt, montarNfce, montarNfe, montarNfse, spedy, type ConfigNfse, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
+import { agoraBrasilia, autorizadosXml, documentoValido, itemComSt, montarConciliacao, montarNfce, montarNfe, montarNfse, spedy, type ConfigNfse, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
 import { lerXmlNota, montarDevolucao, somarDevolvidos, type NotaLida } from '../_shared/fiscal/devolucao.ts'
 
 const URL = Deno.env.get('SUPABASE_URL')!
@@ -533,10 +534,11 @@ Deno.serve(async (req) => {
       }
 
       type NotaDoFiado = { id: string; status: string; numero: number | null; valor: number | null; created_at: string; fiado_desconto: number | null
+        emissor_id: string | null; fornecedor_nota_id: string | null; ambiente: string
         fiado_itens: { chave: string; descricao: string; quantidade: number; valor_unitario: number; product_id: string | null }[] | null
         fiado_pagamentos: { ref: string; forma: string; valor: number }[] | null }
       const lerNotas = async () => {
-        const { data } = await admin.from('notas_fiscais').select('id, status, numero, valor, created_at, fiado_itens, fiado_desconto, fiado_pagamentos')
+        const { data } = await admin.from('notas_fiscais').select('id, status, numero, valor, created_at, fiado_itens, fiado_desconto, fiado_pagamentos, emissor_id, fornecedor_nota_id, ambiente')
           .eq('fiado_id', fiado.id).order('created_at')
         return (data ?? []) as NotaDoFiado[]
       }
@@ -548,17 +550,98 @@ Deno.serve(async (req) => {
         }))
       const marcadas = (Array.isArray(cfg.fiscal_auto_formas) ? cfg.fiscal_auto_formas : []) as string[]
 
+      // Nota que saiu NA VENDA com o resto como Pagamento posterior (os recebimentos depois vão nela como ECONF)
+      const notaDaVenda = (ns: NotaDoFiado[]) => ns.find((n) => !MORTAS.includes(n.status) && (n.fiado_pagamentos ?? []).some((x) => x.forma === 'fiado'))
+      const EVENTO_VIVO = ['enviando', 'processando', 'registrado']
+      type Evento = { id: string; ref: string; forma: string; valor: number; status: string; motivo: string | null; created_at: string; fornecedor_evento_id: string | null }
+      // ECONFs já mandados nessa nota; os que ficaram "processando" são conferidos na Spedy (rejeitado volta a ser enviado)
+      const eventosDaNota = async (nv: NotaDoFiado) => {
+        const ler = async () => ((await admin.from('notas_fiscais_eventos').select('id, ref, forma, valor, status, motivo, created_at, fornecedor_evento_id')
+          .eq('nota_id', nv.id).order('created_at')).data ?? []) as Evento[]
+        const lista = await ler()
+        const abertos = lista.filter((e) => e.status === 'processando' && e.fornecedor_evento_id)
+        if (!abertos.length || !nv.emissor_id || !nv.fornecedor_nota_id) return lista
+        const naSpedy = await spedy.eventosNfce(nv.ambiente as Ambiente, await chaveDoEmissor(nv.emissor_id), nv.fornecedor_nota_id).catch(() => [])
+        let mudou = false
+        for (const e of abertos) {
+          const s = naSpedy.find((x) => x.idFornecedor === e.fornecedor_evento_id)
+          if (s && s.status !== 'processando') {
+            mudou = true
+            await admin.from('notas_fiscais_eventos').update({ status: s.status, protocolo: s.protocolo, motivo: s.motivo, updated_at: new Date().toISOString() }).eq('id', e.id)
+          }
+        }
+        return mudou ? await ler() : lista
+      }
+
       if (p.acao === 'resumo_nota_fiado') {
         const notas = await lerNotas()
         const r = montarNotaFiado({ itens, pagamentos, notas: feitas(notas), formas: null })
+        const nv = notaDaVenda(notas)
+        let conciliacao = null
+        if (nv) {
+          const lista = await eventosDaNota(nv)
+          const falta = recebimentosDoCrediario({
+            itens, pagamentos, notaVenda: { pagamentos: nv.fiado_pagamentos ?? [] },
+            informados: lista.filter((e) => EVENTO_VIVO.includes(e.status)).map((e) => ({ ref: e.ref, valor: Number(e.valor) || 0 })),
+          })
+          conciliacao = {
+            nota_venda_id: nv.id, nota_autorizada: nv.status === 'autorizada',
+            posterior: r2((nv.fiado_pagamentos ?? []).filter((x) => x.forma === 'fiado').reduce((s, x) => s + (Number(x.valor) || 0), 0)),
+            eventos: lista.map((e) => ({ forma: e.forma, valor: Number(e.valor) || 0, status: e.status, motivo: e.motivo, created_at: e.created_at })),
+            a_informar: r2(falta.reduce((s, x) => s + x.valor, 0)),
+          }
+        }
         return resp({
           prevista: r.nota ? { valor: r.nota.valor, itens: r.nota.itens.map((i) => ({ descricao: i.descricao, quantidade: i.quantidade })) } : null,
-          sobra: r.sobra, proximos: r.proximos, pendentes: r.pendentes, formas_auto: marcadas,
+          sobra: r.sobra, proximos: r.proximos, pendentes: r.pendentes, formas_auto: marcadas, conciliacao,
           notas: notas.filter((n) => n.status !== 'montando').map((n) => ({ id: n.id, status: n.status, numero: n.numero, valor: n.valor, created_at: n.created_at })),
         })
       }
 
+      // Fiado que já teve nota NA VENDA (resto como Pagamento posterior, tPag 91): cada recebimento depois vai para a
+      // SEFAZ como conciliação financeira (ECONF) nessa mesma nota. Não é nota nova e não tem imposto. Vale para
+      // qualquer forma (a nota da venda já declarou que o pagamento viria depois).
+      if (!naVenda) {
+        const notaVenda = notaDaVenda(await lerNotas())
+        if (notaVenda) {
+          const sem = (msg: string) => resp({ nota: null, pulou: msg, nota_venda_id: notaVenda.id })
+          if (notaVenda.status !== 'autorizada' || !notaVenda.fornecedor_nota_id || !notaVenda.emissor_id) {
+            return sem('A nota da venda ainda não foi autorizada: o recebimento é informado à SEFAZ depois que ela for.')
+          }
+          const ambNota = notaVenda.ambiente as Ambiente
+          const idNota = notaVenda.fornecedor_nota_id
+          const chaveNota = await chaveDoEmissor(notaVenda.emissor_id)
+          const eventos = await eventosDaNota(notaVenda)
+          const novos = recebimentosDoCrediario({
+            itens, pagamentos, notaVenda: { pagamentos: notaVenda.fiado_pagamentos ?? [] },
+            informados: eventos.filter((e) => EVENTO_VIVO.includes(e.status)).map((e) => ({ ref: e.ref, valor: Number(e.valor) || 0 })),
+          })
+          if (!novos.length) return sem('Nenhum recebimento novo do fiado para informar na nota da venda.')
+          const enviados: { valor: number; forma: string; status: string; motivo: string | null }[] = []
+          for (const x of novos) {
+            const { data: ev, error } = await admin.from('notas_fiscais_eventos').insert({
+              store_id: loja, nota_id: notaVenda.id, ref: x.ref, forma: x.forma, valor: x.valor, pago_em: x.quando || null,
+            }).select('id').single()
+            if (error) { if (error.code === '23505') continue; return erro(error.message) }
+            try {
+              const r = await spedy.eventoNfce(ambNota, chaveNota, idNota, montarConciliacao([x]))
+              await admin.from('notas_fiscais_eventos').update({
+                status: r.status, fornecedor_evento_id: r.idFornecedor, protocolo: r.protocolo, motivo: r.motivo, updated_at: new Date().toISOString(),
+              }).eq('id', ev.id)
+              enviados.push({ valor: x.valor, forma: x.forma, status: r.status, motivo: r.motivo })
+            } catch (e) {
+              const motivo = String((e as Error).message).slice(0, 500)
+              await admin.from('notas_fiscais_eventos').update({ status: 'erro', motivo, updated_at: new Date().toISOString() }).eq('id', ev.id)
+              enviados.push({ valor: x.valor, forma: x.forma, status: 'erro', motivo })
+            }
+          }
+          return resp({ nota: null, nota_venda_id: notaVenda.id, conciliacao: enviados })
+        }
+      }
+
       if (auto && !marcadas.length) return resp({ nota: null, pulou: 'Nenhuma forma de pagamento marcada para nota automática.' })
+      // Pagamento lançado no app manda a forma: se ela não está marcada, não sai nota (o ECONF acima vale para todas)
+      if (auto && p.forma && !formaMarcada(String(p.forma), marcadas)) return resp({ nota: null, pulou: 'Forma de pagamento não marcada para nota automática.' })
       if (auto && naVenda && !marcadas.includes('fiado')) return resp({ nota: null, pulou: 'Fiado não está marcado na nota automática.' })
       const { data: emissor } = await admin.from('fiscal_emissores').select('id, uf')
         .eq('store_id', loja).eq('papel', 'vendas').eq('ambiente', amb).eq('ativo', true).maybeSingle()

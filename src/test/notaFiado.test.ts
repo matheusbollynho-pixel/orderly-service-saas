@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { montarNotaFiado, montarNotaFiadoVenda, parteDePecas, type ItemFiadoNota, type PagamentoFiadoNota } from '../../supabase/functions/_shared/fiscal/notaFiado';
+import { montarNotaFiado, montarNotaFiadoVenda, parteDePecas, recebimentosDoCrediario, type ItemFiadoNota, type PagamentoFiadoNota } from '../../supabase/functions/_shared/fiscal/notaFiado';
 
 const item = (chave: string, valor: number, quantidade = 1): ItemFiadoNota => ({
   chave, descricao: chave, quantidade, valorUnitario: valor, liquidoUnitario: valor, productId: null,
@@ -97,7 +97,7 @@ describe('parte de peças de cada pagamento', () => {
   });
 });
 
-describe('nota do fiado NA VENDA (Fiado marcado): todas as peças, resto em crediário', () => {
+describe('nota do fiado NA VENDA (Fiado marcado): todas as peças, resto como Pagamento posterior', () => {
   const itens = [item('A', 40), item('B', 50)];
 
   it('sem entrada: nota de 90 toda em fiado (crediário)', () => {
@@ -133,5 +133,43 @@ describe('nota do fiado NA VENDA (Fiado marcado): todas as peças, resto em cred
   it('entrada maior que as peças (serviço pago junto): só a parte das peças, sem crediário', () => {
     const n = montarNotaFiadoVenda({ fiadoId: 'f3', itens, pagamentos: [pag('e1', 150, 'pix')], notas: [] });
     expect(n?.pagamentos).toEqual([{ ref: 'e1', forma: 'pix', valor: 90 }]);
+  });
+});
+
+describe('recebimentos do crediário (ECONF na nota da venda)', () => {
+  const itens = [item('A', 40), item('B', 50)];
+  // Nota da venda: entrada Pix 30 + Pagamento posterior 60
+  const notaVenda = { pagamentos: [{ ref: 'e1', forma: 'pix', valor: 30 }, { ref: 'fiado:f1', forma: 'fiado', valor: 60 }] };
+  const entrada = pag('e1', 30, 'pix', null, '1');
+
+  it('pagamento de 20 em dinheiro: informa 20; a entrada já está na nota e não vai de novo', () => {
+    const r = recebimentosDoCrediario({ itens, pagamentos: [entrada, pag('p1', 20, 'dinheiro', null, '2')], notaVenda, informados: [] });
+    expect(r).toEqual([{ ref: 'p1', forma: 'dinheiro', valor: 20, quando: '2' }]);
+  });
+
+  it('pagamento já informado não vai de novo; o próximo vai', () => {
+    const r = recebimentosDoCrediario({
+      itens, pagamentos: [entrada, pag('p1', 20, 'dinheiro', null, '2'), pag('p2', 25, 'cartao_debito', null, '3')],
+      notaVenda, informados: [{ ref: 'p1', valor: 20 }],
+    });
+    expect(r).toEqual([{ ref: 'p2', forma: 'cartao_debito', valor: 25, quando: '3' }]);
+  });
+
+  it('não passa do Pagamento posterior (o resto do pagamento é serviço/juros)', () => {
+    const r = recebimentosDoCrediario({
+      itens, pagamentos: [entrada, pag('p1', 50, 'pix', null, '2'), pag('p2', 40, 'pix', null, '3')], notaVenda, informados: [{ ref: 'p1', valor: 50 }],
+    });
+    expect(r).toEqual([{ ref: 'p2', forma: 'pix', valor: 10, quando: '3' }]);
+    expect(recebimentosDoCrediario({ itens, pagamentos: [entrada, pag('p1', 60)], notaVenda, informados: [{ ref: 'p1', valor: 60 }] })).toEqual([]);
+  });
+
+  it('pagamento na conta Asaas de serviços não entra', () => {
+    const r = recebimentosDoCrediario({ itens, pagamentos: [entrada, pag('s1', 30, 'pix', 'servicos', '2')], notaVenda, informados: [] });
+    expect(r).toEqual([]);
+  });
+
+  it('nota sem Pagamento posterior (pagou tudo na venda): nada a informar', () => {
+    const r = recebimentosDoCrediario({ itens, pagamentos: [pag('p1', 20)], notaVenda: { pagamentos: [{ ref: 'e1', forma: 'pix', valor: 90 }] }, informados: [] });
+    expect(r).toEqual([]);
   });
 });

@@ -51,8 +51,8 @@ export async function notaAutomatica(storeId: string | null | undefined, ref: Re
 }
 
 /**
- * Venda fiado com "Fiado (crediário)" marcado na nota automática: NFC-e na hora, com todas as peças e o resto em
- * crediário. Os pagamentos do fiado depois não geram nota (o servidor vê que não sobrou peça sem nota).
+ * Venda fiado com "Fiado (crediário)" marcado na nota automática: NFC-e na hora, com todas as peças e o resto como
+ * Pagamento posterior (tPag 91). Os pagamentos do fiado depois não geram nota: vão nessa nota como ECONF.
  */
 export async function notaDoFiadoNaVenda(storeId: string | null | undefined, fiadoId: string) {
   if (!storeId) return;
@@ -65,7 +65,7 @@ export async function notaDoFiadoNaVenda(storeId: string | null | undefined, fia
   try {
     const r = await chamarFiscal<{ status?: string; motivo?: string | null; pulou?: string; nota?: null; valor?: number }>({ acao: 'emitir_nfce_fiado', fiado_id: fiadoId, venda: true, auto: true });
     if (r?.pulou !== undefined || r?.nota === null || !r?.status) return;
-    if (r.status === 'autorizada') toast.success(`Nota fiscal do fiado emitida (R$ ${(r.valor ?? 0).toFixed(2)}, resto em crediário).`);
+    if (r.status === 'autorizada') toast.success(`Nota fiscal do fiado emitida (R$ ${(r.valor ?? 0).toFixed(2)}, resto a pagar depois).`);
     else if (r.status === 'rejeitada') toast.error(`Nota fiscal do fiado recusada: ${r.motivo ?? 'veja em Notas fiscais'}`);
     else toast.success('Nota fiscal do fiado enviada. Aguardando a SEFAZ...');
   } catch (e) {

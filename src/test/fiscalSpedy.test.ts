@@ -1,6 +1,6 @@
 import { deveEmitirAuto, diasParaVencer, formasDaNotaAuto, faixasSeguidas, textoFaixa } from '../lib/fiscal';
 import { describe, expect, it } from 'vitest';
-import { agoraBrasilia, certificadoAtivo, formaSpedy, lerInutilizacao, mensagemErro, motivoNota, montarNfce, statusSpedy } from '../../supabase/functions/_shared/fiscal/spedy';
+import { agoraBrasilia, certificadoAtivo, formaSpedy, lerInutilizacao, mensagemErro, montarConciliacao, motivoNota, montarNfce, statusEvento, statusSpedy } from '../../supabase/functions/_shared/fiscal/spedy';
 
 const pad = { ncm: null, cfop: '5102', csosn: '102', origem: 0, pisCofinsCst: 49 };
 const item = (o: Partial<Parameters<typeof montarNfce>[0]['itens'][number]> = {}) => ({
@@ -59,8 +59,20 @@ describe('NFC-e Spedy', () => {
     expect(statusSpedy('authorized')).toBe('autorizada');
     expect(statusSpedy('enqueued')).toBe('processando');
     expect(statusSpedy('inContingent')).toBe('contingencia');
-    expect(formaSpedy('fiado')).toBe('storeCredit');
+    expect(formaSpedy('fiado')).toBe('deferredPayment'); // tPag 91: Pagamento posterior
     expect(formaSpedy('xyz')).toBe('other');
+  });
+  it('conciliação financeira (ECONF) de recebimento do fiado', () => {
+    const c = montarConciliacao([{ forma: 'cartao_debito', valor: 25.004, quando: '2026-12-21T10:00:00' }, { forma: 'vale', valor: 5, quando: '2026-12-21T10:00:00Z' }]);
+    expect(c.type).toBe('financialReconciliation');
+    expect(c.financialReconciliation.payments).toEqual([
+      { method: 'debitCard', amount: 25, date: '2026-12-21T10:00:00-03:00' },
+      { method: 'other', description: 'vale', amount: 5, date: '2026-12-21T10:00:00Z' },
+    ]);
+    expect(() => montarConciliacao([])).toThrow();
+    expect(statusEvento('registered')).toBe('registrado');
+    expect(statusEvento('rejected')).toBe('rejeitado');
+    expect(statusEvento('processing')).toBe('processando');
   });
   it('erro do fornecedor em português', () => {
     expect(mensagemErro(401, [{ message: 'Usuário não autenticado.', path: null }])).toMatch(/recusou a chave/);
