@@ -5,6 +5,7 @@ import { CashFlow, CashFlowSummary, CashFlowPeriodSummary } from '@/types/servic
 import { toast } from 'sonner';
 import { useStore } from '@/contexts/StoreContext';
 import { semEstornosAnulados } from '@/lib/caixaEstorno';
+import { notaAutomatica } from '@/lib/notaAuto';
 
 export function useCashFlow(selectedDate?: string) {
   const queryClient = useQueryClient();
@@ -165,6 +166,10 @@ export function useCashFlow(selectedDate?: string) {
       queryClient.invalidateQueries({ queryKey: ['cash-flow-period'] });
       console.log('✅ Queries invalidadas, refetch deve acontecer agora');
       toast.success('Registro adicionado ao fluxo de caixa!');
+      // Venda lançada no caixa: nota automática se a forma de pagamento estiver marcada em Configurações
+      if (data?.type === 'entrada') {
+        void notaAutomatica(storeId, { cash_flow_id: data.id }, [String(data.payment_method ?? '')], () => queryClient.invalidateQueries({ queryKey: ['notas-fiscais'] }));
+      }
     },
     onError: (error: Error) => {
       toast.error(`Erro ao adicionar registro: ${error.message}`);

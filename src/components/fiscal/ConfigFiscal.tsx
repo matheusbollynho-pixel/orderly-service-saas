@@ -12,6 +12,7 @@ import { AcessoContador } from './AcessoContador';
 import { CheckupFiscal } from './ConferenteFiscal';
 import { ConfigNfse } from './ConfigNfse';
 import { FORMAS_NOTA_AUTO, formasDaNotaAuto } from '@/lib/fiscal';
+import { esquecerConfigNotaAuto } from '@/lib/notaAuto';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
@@ -105,7 +106,7 @@ export function ConfigFiscal() {
   // Cada caixa tem o próprio botão de salvar e só grava o que está nela
   const autoSalvo = formasDaNotaAuto(f);
   const autoMudou = auto.length !== autoSalvo.length || auto.some((x) => !autoSalvo.includes(x));
-  const salvarAuto = () => { void saveSettings({ fiscal_auto_formas: auto } as Partial<StoreSettings>); };
+  const salvarAuto = () => { void saveSettings({ fiscal_auto_formas: auto } as Partial<StoreSettings>).then(esquecerConfigNotaAuto); };
   const docContador = contador.replace(/\D/g, '');
   const contadorOk = !docContador || [11, 14].includes(docContador.length);
   const salvarContador = () => {
@@ -144,7 +145,7 @@ export function ConfigFiscal() {
 
       <div className="border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">
         <p className="text-sm font-semibold text-neutral-200">Nota automática</p>
-        <label className={rotulo}>Ao finalizar uma venda no balcão, emitir a NFC-e sozinho quando o pagamento for em:</label>
+        <label className={rotulo}>Emitir a NFC-e sozinha, no ato do pagamento, quando a forma for:</label>
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
           {FORMAS_NOTA_AUTO.map((x) => (
             <label key={x.v} className="flex items-center gap-2 rounded border border-white/10 px-2 py-1.5 text-sm text-neutral-200 cursor-pointer">
@@ -155,8 +156,9 @@ export function ConfigFiscal() {
           ))}
         </div>
         <p className="text-[11px] text-neutral-500">
-          {auto.length === 0 ? 'Nada marcado: a nota só sai pelo botão "Emitir nota fiscal" na venda, ou em lote em Mais › Notas fiscais.' : 'Venda paga em mais de uma forma: sai nota se qualquer parte for de uma forma marcada.'}
-          {' '}Venda no fiado não emite nota sozinha.
+          {auto.length === 0
+            ? 'Nada marcado: a nota só sai pelo botão "Emitir nota fiscal" na venda, ou em lote em Mais › Notas fiscais.'
+            : 'Vale para venda no balcão, OS (peças, assim que a OS estiver paga por inteiro e pronta ou entregue), venda lançada no caixa e pagamento de fiado. Pago em mais de uma forma: sai a nota do valor todo se qualquer parte for de uma forma marcada. Mão de obra não entra: vai na nota de serviço.'}
         </p>
         {autoMudou && <p className="text-xs text-amber-400">Alteração ainda não salva.</p>}
         <Button className="w-full" disabled={saving || !autoMudou} onClick={salvarAuto}>{saving ? 'Salvando...' : 'Salvar nota automática'}</Button>

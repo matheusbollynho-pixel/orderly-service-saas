@@ -1,6 +1,8 @@
 // Notas fiscais: emitir / atualizar / cancelar NFC-e (balcão). Só o servidor tem as chaves do fornecedor.
 // Ações (POST JSON):
-//   { acao: 'emitir_nfce', balcao_order_id, cpf? }
+//   { acao: 'emitir_nfce', balcao_order_id | order_id | cash_flow_id, cpf?, auto? }
+//     auto = nota automática no ato do pagamento: só sai se a forma de pagamento estiver marcada na loja;
+//     o que não dá para emitir (OS em serviço, já tem nota, forma não marcada) volta como { pulou } sem erro
 //   { acao: 'atualizar', nota_id }
 //   { acao: 'cancelar', nota_id, motivo }   (mín. 15 caracteres; quem pode estornar)
 //   { acao: 'emitir_nfce_fiado', fiado_id, auto? }  nota do que o fiado já pagou (auto = só formas marcadas na loja)
@@ -194,6 +196,13 @@ Deno.serve(async (req) => {
         ? (venda.payment_methods as { method: string; amount: number }[]).map((x) => ({ forma: x.method, valor: Number(x.amount) || 0 }))
         : [{ forma: venda.payment_method ?? 'dinheiro', valor: 0 }]
     const MORTAS = ['rejeitada', 'denegada', 'cancelada', 'erro', 'inutilizada']
+    // Forma gravada no pagamento → códigos de Configurações › Nota automática (antigos: 'cartao', 'credito', 'debito')
+    const formaMarcada = (forma: string, marcadas: string[]) => {
+      const s = (forma || '').toLowerCase()
+      const cods = /credito|crédito/.test(s) ? ['cartao_credito'] : /debito|débito/.test(s) ? ['cartao_debito']
+        : /^cart(a|ã)o$/.test(s) ? ['cartao_credito', 'cartao_debito'] : [s]
+      return cods.some((x) => marcadas.includes(x))
+    }
     // Nota de mercadoria (peças). A NFS-e (mão de obra) da mesma OS é outra nota e não trava estas.
     const DE_PRODUTO = ['nfce', 'nfe']
     // NF-e recusada é reenviada com o MESMO id (a Spedy mantém número e chave: não pula número). Não serve quando a
@@ -204,10 +213,12 @@ Deno.serve(async (req) => {
 
     // De onde vêm os itens da nota: venda do balcão ou OS (só as peças). Devolve texto = erro para o usuário.
     type Fonte = {
-      coluna: 'balcao_order_id' | 'order_id'; id: string; origem: 'balcao' | 'os' | 'site'; nome: string
+      coluna: 'balcao_order_id' | 'order_id' | 'cash_flow_id'; id: string; origem: 'balcao' | 'os' | 'site' | 'caixa'; nome: string
       itens: ItemVenda[]; desconto: number; formas: { forma: string; valor: number }[]; cpf: string | null; online: boolean
       /** Vai nas informações complementares da nota, ex.: "Venda #0283" (OS não tem número curto) */
       ref: string | null
+      /** OS: quanto ainda falta pagar (a automática só emite OS quitada) */
+      falta?: number
     }
     const num = (v: unknown) => Number(v) || 0
     const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100
@@ -243,7 +254,34 @@ Deno.serve(async (req) => {
         return m ? { ibge: String(m.codigo_ibge), nome: cidadePedido.trim(), uf } : null
       } catch { return null }
     }
-    const carregarFonte = async (balcaoId?: string | null, osId?: string | null): Promise<Fonte | string> => {
+    const carregarFonte = async (balcaoId?: string | null, osId?: string | null, caixaId?: string | null): Promise<Fonte | string> => {
+      if (caixaId) {
+        // Venda lançada direto no caixa (Nova transação, entrada). Só lançamento manual: o que veio de OS,
+        // venda, encomenda ou pagamento já tem a nota pela origem.
+        const { data: c } = await admin.from('cash_flow')
+          .select('id, type, amount, description, payment_method, venda_online, order_id, balcao_order_id, encomenda_id, payment_id, material_id, material_compra_id, estorno_de, estornado_em, inventory_movement_id')
+          .eq('id', caixaId).eq('store_id', loja).maybeSingle()
+        if (!c) return 'Lançamento do caixa não encontrado.'
+        if (c.type !== 'entrada' || c.estorno_de || c.estornado_em) return 'Só dá para emitir nota de entrada do caixa que não foi estornada.'
+        if (c.order_id || c.balcao_order_id || c.encomenda_id || c.payment_id || c.material_id || c.material_compra_id) return 'Este lançamento veio de uma OS, venda ou encomenda: a nota sai por lá.'
+        if (!(num(c.amount) > 0)) return 'Lançamento sem valor.'
+        // Item do estoque: produto e quantidade vêm do movimento de estoque (NCM do cadastro). Digitado à mão: 1 item com o valor todo.
+        let linha: { description: string; quantity: number; unit_price: number; product_id: string | null } = { description: String(c.description ?? '').trim(), quantity: 1, unit_price: num(c.amount), product_id: null }
+        if (c.inventory_movement_id) {
+          const { data: mv } = await admin.from('inventory_movements').select('product_id, quantity, unit_price')
+            .eq('id', c.inventory_movement_id).eq('store_id', loja).maybeSingle()
+          const q = num(mv?.quantity)
+          if (mv?.product_id && q > 0 && Math.abs(r2(q * num(mv.unit_price)) - r2(num(c.amount))) < 0.01) {
+            linha = { description: linha.description, quantity: q, unit_price: num(mv.unit_price), product_id: mv.product_id }
+          } else if (mv?.product_id) {
+            linha = { ...linha, product_id: mv.product_id }
+          }
+        }
+        return {
+          coluna: 'cash_flow_id', id: c.id, origem: 'caixa', nome: 'venda do caixa', itens: await itensComFiscal([linha]), desconto: 0,
+          formas: [{ forma: c.payment_method || 'dinheiro', valor: num(c.amount) }], cpf: null, online: !!c.venda_online, ref: null,
+        }
+      }
       if (osId) {
         const { data: os } = await admin.from('service_orders')
           .select('id, status, client_cpf, materials(descricao, quantidade, valor, is_service, product_id), payments(method, amount, discount_amount)')
@@ -253,7 +291,10 @@ Deno.serve(async (req) => {
         if (await foiProFiado('os', os.id)) return 'Esta OS foi para o fiado: a nota sai a cada pagamento do fiado (tela Fiados).'
         const pc = pecasDaOs(os.materials ?? [], os.payments ?? [])
         if (!pc.linhas.length) return 'Esta OS não tem peças com valor. A mão de obra vai na nota de serviço (NFS-e).'
+        const totalOs = (os.materials ?? []).reduce((s: number, m: { valor: number | null; quantidade: string | number | null }) => s + num(m.valor) * qtdDoTexto(m.quantidade), 0)
+        const quitado = (os.payments ?? []).reduce((s: number, x: { amount: number | null; discount_amount: number | null }) => s + num(x.amount) + num(x.discount_amount), 0)
         return {
+          falta: r2(totalOs - quitado),
           coluna: 'order_id', id: os.id, origem: 'os', nome: 'OS', itens: await itensComFiscal(pc.linhas), desconto: pc.descontoPecas,
           formas: pc.formas.length ? pc.formas : [{ forma: 'dinheiro', valor: 0 }], cpf: os.client_cpf ?? null, online: false, ref: null,
         }
@@ -320,22 +361,34 @@ Deno.serve(async (req) => {
 
     // ---------------------------------------------------------------- emitir NFC-e de uma venda do balcão
     if (p.acao === 'emitir_nfce') {
-      const { data: podeVender } = await comoUsuario.rpc('pode_acao', { acao: 'balcao' })
-      if (podeVender !== true) return erro('Sem permissão de Balcão para emitir nota.', 403)
+      // Automática: a regra é da loja (Configurações › Nota automática), então vale para quem registrou o pagamento
+      // mesmo sem permissão de Balcão. Manual continua exigindo a permissão.
+      const autoNfce = String(p.auto) === 'true'
+      const pulou = (motivo: string) => resp({ nota: null, pulou: motivo })
+      if (!autoNfce) {
+        const { data: podeVender } = await comoUsuario.rpc('pode_acao', { acao: 'balcao' })
+        if (podeVender !== true) return erro('Sem permissão de Balcão para emitir nota.', 403)
+      }
       const { data: emissor } = await admin.from('fiscal_emissores').select('id, uf')
         .eq('store_id', loja).eq('papel', 'vendas').eq('ambiente', amb).eq('ativo', true).maybeSingle()
       if (!emissor) return erro('Nenhum CNPJ de vendas configurado para emitir nota nesta loja.')
-      const fonte = await carregarFonte(p.balcao_order_id, p.order_id)
-      if (typeof fonte === 'string') return erro(fonte)
-      if (fonte.online) {
+      const fonte = await carregarFonte(p.balcao_order_id, p.order_id, p.cash_flow_id)
+      if (typeof fonte === 'string') return autoNfce ? pulou(fonte) : erro(fonte)
+      if (autoNfce) {
+        const marcadas = (Array.isArray(cfg.fiscal_auto_formas) ? cfg.fiscal_auto_formas : []) as string[]
+        if (!fonte.formas.some((f) => num(f.valor) > 0 && formaMarcada(f.forma, marcadas))) return pulou('Forma de pagamento não marcada para nota automática.')
+        if (fonte.origem === 'os' && (fonte.falta ?? 0) > 0.009) return pulou('OS ainda não está quitada.')
+      }
+      if (fonte.online && fonte.origem !== 'caixa') {
         const bloqueio = await entregaDoSite(fonte.id)
         if (bloqueio) return erro(bloqueio)
       }
 
-      // Já tem nota viva desta venda/OS?
+      // Já tem nota viva desta venda/OS/lançamento? (na automática não é erro: só não faz de novo)
       const { data: anteriores } = await admin.from('notas_fiscais').select('id, status, modelo')
         .eq(fonte.coluna, fonte.id).order('created_at', { ascending: false })
       const viva = (anteriores ?? []).find((n) => DE_PRODUTO.includes(n.modelo) && !MORTAS.includes(n.status))
+      if (viva && autoNfce) return pulou('Já tem nota.')
       if (viva) return erro(viva.status === 'autorizada' ? `Esta ${fonte.nome} já tem ${viva.modelo === 'nfe' ? 'NF-e' : 'nota'} autorizada.` : `Esta ${fonte.nome} já tem nota em processamento.`)
       // Tentativa que deu ERRO no envio (Spedy pode ou não ter recebido): reenvia com o MESMO id, sem risco de nota duplicada.
       // Nota REJEITADA pela SEFAZ não é reaproveitada: a Spedy mantém o horário antigo e a SEFAZ recusa NFC-e atrasada (704).
@@ -351,6 +404,7 @@ Deno.serve(async (req) => {
           [fonte.coluna]: fonte.id, ambiente: amb, status: 'processando', created_by: u.user.id,
           cpf_cnpj_cliente: (p.cpf || fonte.cpf || '').replace(/\D/g, '') || null,
         }).select('id').single()
+        if (error?.code === '23505' && autoNfce) return pulou('Já tem nota.')
         if (error) return erro(error.code === '23505' ? `Esta ${fonte.nome} já tem nota em processamento.` : error.message)
         notaId = nova.id
       } else {

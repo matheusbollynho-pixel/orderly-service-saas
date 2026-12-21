@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { ServiceOrder, ChecklistItem, OrderStatus, getDefaultChecklistItems } from '@/types/service-order';
 import { toast } from 'sonner';
 import { useStore } from '@/contexts/StoreContext';
+import { notaAutomatica } from '@/lib/notaAuto';
 
 const QR_PLACEHOLDER_EQUIPMENT = '__QR_WALKIN_PLACEHOLDER__';
 const FULL_QUERY_LIMIT = 200;
@@ -305,6 +306,10 @@ export function useServiceOrders() {
       // retornando dados antigos e revertendo estados locais (checkbox, assinatura).
     },
     onSuccess: async (data: Partial<ServiceOrder> | null, variables: Partial<ServiceOrder> & { id: string }) => {
+      // OS ficou pronta/entregue: nota automática das peças, se a loja ligou e a OS está quitada (o servidor confere)
+      if (variables.status === 'concluida' || variables.status === 'concluida_entregue') {
+        void notaAutomatica(storeId, { order_id: variables.id }, undefined, () => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
+      }
       queryClient.setQueryData(['service-orders'], (old: ServiceOrder[] | undefined) => {
         if (!old) return old;
         return old.map((order) => {
@@ -558,13 +563,15 @@ export function useServiceOrders() {
       if (error) throw error;
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (_saved, vars) => {
       queryClient.invalidateQueries({ queryKey: ['service-orders'] });
       // Invalidar cache do cash_flow para atualizar em tempo real
       queryClient.invalidateQueries({ queryKey: ['cash-flow'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow-summary'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow-period'] });
       toast.success('Pagamento registrado!');
+      // Nota automática no ato do pagamento: o servidor só emite se a OS ficou quitada e está pronta/entregue
+      void notaAutomatica(storeId, { order_id: vars.order_id }, undefined, () => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
     },
     onError: (error: Error | unknown) => {
       console.error('Payment error:', error);

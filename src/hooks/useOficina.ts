@@ -8,6 +8,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useStore } from '@/contexts/StoreContext';
 import { patchPara, QR_PLACEHOLDER, type Etapa } from '@/lib/etapaOS';
 import type { ServiceOrder } from '@/types/service-order';
+import { notaAutomatica } from '@/lib/notaAuto';
 
 const db = supabase as unknown as SupabaseClient;
 
@@ -35,6 +36,7 @@ type Snapshot = Pick<ServiceOrder, 'status' | 'status_oficina' | 'conclusion_dat
 
 export function useMudarEtapa() {
   const qc = useQueryClient();
+  const { storeId } = useStore();
   const atualizar = () => {
     for (const k of ['oficina-ativas', 'service-orders', 'contagem-os', 'a-receber']) qc.invalidateQueries({ queryKey: [k] });
   };
@@ -61,7 +63,13 @@ export function useMudarEtapa() {
       if (!data?.length) throw new Error('JA_MUDOU');
       return { nova: data[0] as unknown as ServiceOrder, anterior };
     },
-    onSuccess: atualizar,
+    onSuccess: (r) => {
+      atualizar();
+      // Ficou pronta no quadro da oficina: nota automática das peças se a OS já está quitada (o servidor confere)
+      if (r.nova.status === 'concluida' || r.nova.status === 'concluida_entregue') {
+        void notaAutomatica(storeId, { order_id: r.nova.id }, undefined, () => qc.invalidateQueries({ queryKey: ['nota-venda'] }));
+      }
+    },
     onError: (e: Error) => {
       if (e.message === 'JA_MUDOU') toast.error('Essa OS já foi mudada em outro aparelho. Atualizei a lista.');
       else toast.error(`Não consegui mudar a etapa: ${e.message}`);
