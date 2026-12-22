@@ -1137,11 +1137,17 @@ Deno.serve(async (req) => {
         : await comoUsuario.rpc('pode_acao', { acao: 'estornar' })
       if (pode !== true) return erro('Sem permissão para inutilizar numeração. Peça ao dono ou gerente.', 403)
       if (p.acao === 'consultar_inutilizacao') {
-        const { data: inu } = await admin.from('fiscal_inutilizacoes').select('id, emissor_id, ambiente, fornecedor_id')
+        const { data: inu } = await admin.from('fiscal_inutilizacoes').select('id, emissor_id, ambiente, fornecedor_id, modelo, serie, numero_de, numero_ate')
           .eq('id', p.inutilizacao_id).eq('store_id', loja).maybeSingle()
         if (!inu?.fornecedor_id || !inu.emissor_id) return erro('Inutilização não encontrada.', 404)
         const r = await spedy.consultarInutilizacaoNfce(inu.ambiente as Ambiente, await chaveDoEmissor(inu.emissor_id), inu.fornecedor_id)
         if (r) await admin.from('fiscal_inutilizacoes').update({ status: r.status, protocolo: r.protocolo, retorno: r.motivo, updated_at: new Date().toISOString() }).eq('id', inu.id)
+        // A SEFAZ pode responder só depois: aí é aqui que as notas recusadas desses números passam a "inutilizada"
+        if (r?.status === 'inutilizada') {
+          await admin.from('notas_fiscais').update({ status: 'inutilizada', updated_at: new Date().toISOString() })
+            .eq('emissor_id', inu.emissor_id).eq('modelo', inu.modelo ?? 'nfce').eq('serie', String(inu.serie))
+            .gte('numero', inu.numero_de).lte('numero', inu.numero_ate).in('status', ['rejeitada', 'erro'])
+        }
         return resp({ inutilizacao_id: inu.id, status: r?.status ?? 'processando', motivo: r?.motivo ?? null })
       }
       const serie = Number(p.serie), de = Number(p.de), ate = Number(p.ate ?? p.de)
