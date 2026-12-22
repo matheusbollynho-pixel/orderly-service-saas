@@ -28,6 +28,7 @@ import { TaxaEntregaBairro, PREFIXO_TAXA_ENTREGA } from '@/components/balcao/Tax
 import { toast } from 'sonner';
 import { sendWhatsAppText, sendWhatsAppDocument } from '@/lib/whatsappService';
 import { supabase } from '@/integrations/supabase/client';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
 import { useAsaasContas } from '@/hooks/useAsaasContas';
 import { useStore } from '@/contexts/StoreContext';
@@ -414,6 +415,29 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
     setFiadoLoading(false);
     // Recado do banco (cliente não aprovado, passa do limite) aparece inteiro
     if (error) { toast.error(/aprovad|limite|cliente cadastrado/i.test(error.message) ? error.message : 'Erro ao registrar fiado'); return; }
+    // O que o cliente pagou na hora (entrada) vai para o caixa, ligado à venda, como numa venda finalizada.
+    // Antes só o resto (fiado) era anotado e essa entrada nunca aparecia no caixa.
+    const resumoItens = items.map((i) => `${i.quantity}x ${i.description}`).join(', ');
+    const descCaixa = `Nota Balcão${order.client_name ? ` - ${order.client_name}` : ''}: ${resumoItens} (entrada do fiado)`;
+    const entradas = paymentEntries.filter((p) => p.method !== 'fiado' && p.amount > 0);
+    for (const pm of entradas) {
+      // Tipos gerados do caixa estão velhos (não conhecem cartao_credito/cartao_debito): cliente sem tipo, como no useBalcao
+      const { error: cfErr } = await (supabase as unknown as SupabaseClient).from('cash_flow').insert({
+        store_id: storeId!,
+        type: 'entrada',
+        amount: pm.amount,
+        description: pm.method === 'cartao_credito' && (pm.parcelas ?? 1) > 1 ? `${descCaixa} (crédito ${pm.parcelas}x)` : descCaixa,
+        category: 'venda_balcao',
+        payment_method: pm.method,
+        date: new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' }).split('/').reverse().join('-'),
+        balcao_order_id: order.id,
+      });
+      if (cfErr) toast.error(`Fiado registrado, mas a entrada de R$ ${pm.amount.toFixed(2)} não entrou no caixa: ${cfErr.message}. Lance pelo Caixa.`);
+    }
+    if (entradas.length) {
+      queryClient.invalidateQueries({ queryKey: ['cash-flow'] });
+      queryClient.invalidateQueries({ queryKey: ['cash-flow-summary'] });
+    }
     // "Fiado (crediário)" marcado na nota automática: NFC-e na hora da venda (o pago agora + resto em crediário)
     if (fiadoNovo?.id) void notaDoFiadoNaVenda(storeId, fiadoNovo.id);
 

@@ -327,17 +327,30 @@ export function useBalcao(opcoes: { recentes?: boolean } = {}) {
     mutationFn: async ({ orderId, cancelReason, cancelNotes }: { orderId: string; cancelReason: string; cancelNotes?: string }) => {
       // Função no banco: estorna no caixa, devolve as peças ao estoque e marca cancelada com motivo.
       // O app não consegue apagar lançamento do caixa direto.
-      const { error } = await (supabase as unknown as SupabaseClient).rpc('cancelar_nota_balcao', {
+      const db = supabase as unknown as SupabaseClient;
+      // Venda no fiado: o fiado some junto. Antes, soma o que o cliente já tinha pago dele (para avisar depois).
+      let recebidoFiado = 0;
+      const { data: fs } = await db.from('fiados').select('id').eq('origin_type', 'balcao').eq('origin_id', orderId);
+      const ids = ((fs ?? []) as { id: string }[]).map((f) => f.id);
+      if (ids.length) {
+        const { data: pags } = await db.from('fiado_payments').select('amount').in('fiado_id', ids);
+        recebidoFiado = ((pags ?? []) as { amount: number | null }[]).reduce((s, p) => s + Math.max(Number(p.amount) || 0, 0), 0);
+      }
+      const { error } = await db.rpc('cancelar_nota_balcao', {
         p_order_id: orderId, p_motivo: cancelReason, p_obs: cancelNotes || null,
       });
       if (error) throw error;
+      return recebidoFiado;
     },
-    onSuccess: (_d, vars) => {
+    onSuccess: (recebidoFiado, vars) => {
       queryClient.invalidateQueries({ queryKey: ['balcao-orders'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow-summary'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-products'] });
       toast.success('Nota cancelada.');
+      if (recebidoFiado > 0) {
+        toast.warning(`O cliente já tinha pago R$ ${recebidoFiado.toFixed(2)} deste fiado. Devolva o dinheiro e estorne o "Fiado recebido" no Caixa.`, { duration: 15000 });
+      }
       // Nota fiscal da venda: cancela se ainda está no prazo; senão avisa que precisa de devolução
       const motivoNota = [MOTIVO_CANCELAMENTO[vars.cancelReason] ?? vars.cancelReason, vars.cancelNotes].filter(Boolean).join(' - ');
       void notaDoEstorno(storeId, 'balcao', vars.orderId, motivoNota).then(() => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
