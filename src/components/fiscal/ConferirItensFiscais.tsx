@@ -182,7 +182,7 @@ export function ConferenciaFiscalHost() {
   const faltaNcm = linhas.filter((l) => l.tipo === 'peca' && !l.ncm).length;
 
   const salvarEEmitir = async () => {
-    if (!corpo || faltaNcm) return;
+    if (faltaNcm) return;
     setSalvando(true);
     try {
       const pecas = linhas.filter((l) => l.tipo === 'peca');
@@ -200,6 +200,7 @@ export function ConferenciaFiscalHost() {
         if (error) { toast.error(error.message); return; }
       }
       setAberto(false);
+      if (!corpo) { toast.success('Dados fiscais conferidos. Valem para as próximas notas.'); return; }
       toast.success('Dados fiscais conferidos. Emitindo a nota...');
       try {
         const r = await chamarFiscal<{ status?: string; motivo?: string | null; pulou?: string }>(corpo);
@@ -214,7 +215,7 @@ export function ConferenciaFiscalHost() {
       }
     } finally {
       setSalvando(false);
-      for (const k of ['nota-venda', 'notas-fiscais', 'resumo-nota-fiado', 'fiscal-vendas-sem-nota']) qc.invalidateQueries({ queryKey: [k] });
+      for (const k of ['nota-venda', 'notas-fiscais', 'resumo-nota-fiado', 'fiscal-vendas-sem-nota', 'fiscal-encaixados', 'fiscal-itens-tipo']) qc.invalidateQueries({ queryKey: [k] });
     }
   };
 
@@ -367,7 +368,7 @@ export function ConferenciaFiscalHost() {
             <Button type="button" variant="outline" className="sm:flex-1" disabled={salvando} onClick={() => setAberto(false)}>Agora não</Button>
             <Button type="button" className="sm:flex-1 gap-1.5" disabled={carregando || salvando || iaRodando || !!faltaNcm || !linhas.length} onClick={salvarEEmitir}>
               {salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : <ReceiptText className="h-4 w-4" />}
-              {faltaNcm ? `Falta NCM em ${faltaNcm} ${faltaNcm === 1 ? 'item' : 'itens'}` : 'Salvar e emitir a nota'}
+              {faltaNcm ? `Falta NCM em ${faltaNcm} ${faltaNcm === 1 ? 'item' : 'itens'}` : corpo ? 'Salvar e emitir a nota' : 'Salvar'}
             </Button>
           </div>
         </DialogContent>

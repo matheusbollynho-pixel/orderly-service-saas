@@ -131,10 +131,18 @@ Deno.serve(async (req) => {
     // 'servico' conta como serviço (vai para a NFS-e se a loja emite NFS-e; na NFC-e nunca); 'fora' sai das duas notas.
     // Roda ANTES de separar peças e serviço, para o desconto e as formas de pagamento serem divididos certo.
     const descrDe = descricaoLimpa
+    // Descrição que a loja nunca conferiu: encaixa pela família aprovada pelo dono (fiscal_familias), marcada para revisão.
+    // Se falhar, segue sem encaixe (a nota pede a conferência, como antes).
+    const encaixar = async (descricoes: string[]) => {
+      if (!descricoes.length) return
+      const { error } = await admin.rpc('fiscal_encaixar', { p_descricoes: descricoes, p_store_id: loja })
+      if (error) console.error('fiscal_encaixar', error.message)
+    }
     const tiposDigitados = async (descricoes: unknown[]) => {
       const tipos = new Map<string, string>()
       const soltas = [...new Set(descricoes.map(descrDe).filter(Boolean))]
       if (!soltas.length) return tipos
+      await encaixar(soltas)
       const { data, error } = await admin.rpc('fiscal_itens_tipo_ler', { p_descricoes: soltas, p_store_id: loja })
       if (error) throw new Error(`Não consegui ler quais itens digitados à mão são serviço: ${error.message}`)
       for (const x of (data ?? []) as { descricao: string; tipo: string }[]) tipos.set(x.descricao, x.tipo)
@@ -152,6 +160,7 @@ Deno.serve(async (req) => {
       const avulsas = [...new Set(linhas.filter((i) => !i.product_id && !/^taxa de entrega/i.test(descr(i))).map(descr).filter(Boolean))]
       const conferidos = new Map<string, Record<string, unknown>>()
       if (avulsas.length) {
+        await encaixar(avulsas)
         const { data: mem, error: memErr } = await admin.rpc('fiscal_itens_avulsos_ler', { p_descricoes: avulsas, p_store_id: loja })
         if (memErr) throw new Error(`Não consegui ler os dados fiscais dos itens digitados à mão: ${memErr.message}`)
         for (const m of (mem ?? []) as Record<string, unknown>[]) conferidos.set(String(m.descricao), m)

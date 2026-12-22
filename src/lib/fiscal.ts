@@ -100,9 +100,11 @@ export class ErroConferirFiscal extends Error {
 }
 
 // Quem abre a janela "Conferir dados fiscais" (ConferenciaFiscalHost, montado uma vez no App).
-type AbrirConferencia = (descricoes: string[], corpo: Record<string, unknown>) => void;
+// corpo = a emissão que parou (sai de novo depois de salvar); null = só conferir, sem emitir (ex.: revisar item encaixado)
+type AbrirConferencia = (descricoes: string[], corpo: Record<string, unknown> | null) => void;
 let abrirConferencia: AbrirConferencia | null = null;
 export function registrarConferenciaFiscal(fn: AbrirConferencia | null) { abrirConferencia = fn; }
+export function abrirConferenciaFiscal(descricoes: string[]) { abrirConferencia?.(descricoes, null); }
 
 /**
  * Chama a função do servidor e devolve o erro já em português.

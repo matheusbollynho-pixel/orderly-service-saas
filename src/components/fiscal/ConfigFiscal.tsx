@@ -11,6 +11,7 @@ import { CertificadoA1, type EmissorCert } from './CertificadoA1';
 import { AcessoContador } from './AcessoContador';
 import { CheckupFiscal } from './ConferenteFiscal';
 import { ConfigNfse } from './ConfigNfse';
+import { ItensEncaixados } from './ItensEncaixados';
 import { FORMAS_NOTA_AUTO, formasDaNotaAuto } from '@/lib/fiscal';
 import { esquecerConfigNotaAuto } from '@/lib/notaAuto';
 
@@ -176,6 +177,8 @@ export function ConfigFiscal() {
         <Button className="w-full" disabled={saving || !contadorOk} onClick={salvarContador}>{saving ? 'Salvando...' : 'Salvar contador'}</Button>
         <AcessoContador />
       </div>
+
+      <ItensEncaixados />
 
       <div id="fiscal-impostos" className="scroll-mt-4 transition-shadow border border-white/10 rounded-lg p-3 space-y-3 bg-black/20">
         <p className="text-sm font-semibold text-neutral-200">Impostos da loja</p>
