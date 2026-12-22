@@ -20,6 +20,36 @@ async function configDaLoja(storeId: string): Promise<ConfigNotaAuto> {
 /** Chame depois de salvar a regra em Configurações, para valer na hora. */
 export function esquecerConfigNotaAuto() { cache = null; }
 
+type OrigemEstorno = 'balcao' | 'balcao_item' | 'caixa' | 'os';
+type NotaDoEstorno = { numero: number | null; modelo: string; resultado: 'cancelada' | 'cancelando' | 'devolucao' | 'mantida'; motivo?: string };
+
+/**
+ * Depois de um estorno (cancelar venda do balcão, estornar lançamento do caixa ou pagamento da OS, devolver item):
+ * o servidor cancela a nota da venda se ainda está no prazo (NFC-e 30 min, NF-e 24 h). Fora do prazo, ou se voltou só
+ * parte dos itens, avisa que precisa da nota de devolução (a nota fica marcada em Notas fiscais).
+ */
+export async function notaDoEstorno(storeId: string | null | undefined, origem: OrigemEstorno, id: string | null | undefined, motivo?: string | null) {
+  if (!storeId || !id) return;
+  try {
+    const cfg = await configDaLoja(storeId);
+    if (!cfg?.fiscal_ativo) return;
+  } catch {
+    return;
+  }
+  try {
+    const r = await chamarFiscal<{ notas?: NotaDoEstorno[] }>({ acao: 'estorno_nota', origem, id, motivo: motivo ?? null }, { semConferencia: true });
+    for (const n of r.notas ?? []) {
+      const nome = `${n.modelo === 'nfe' ? 'NF-e' : 'NFC-e'}${n.numero ? ` nº ${n.numero}` : ''}`;
+      if (n.resultado === 'cancelada') toast.success(`${nome} cancelada junto com o estorno.`);
+      else if (n.resultado === 'cancelando') toast.success(`${nome}: cancelamento enviado à SEFAZ.`);
+      else if (n.resultado === 'mantida') toast.info(`${nome}: ${n.motivo ?? ''}`, { duration: 10000 });
+      else toast.warning(`${nome}: ${n.motivo ?? 'precisa da nota de devolução'} (veja em Notas fiscais)`, { duration: 12000 });
+    }
+  } catch (e) {
+    toast.error(`O estorno foi feito, mas a nota fiscal não foi conferida: ${(e as Error).message}. Veja em Notas fiscais.`);
+  }
+}
+
 /**
  * Nota automática no ato do pagamento (Configurações › Nota automática).
  * Aqui só filtra o óbvio (fiscal desligado, nenhuma forma marcada, forma conhecida e não marcada) para não chamar

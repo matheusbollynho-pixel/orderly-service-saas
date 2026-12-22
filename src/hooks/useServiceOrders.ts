@@ -4,7 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { ServiceOrder, ChecklistItem, OrderStatus, getDefaultChecklistItems } from '@/types/service-order';
 import { toast } from 'sonner';
 import { useStore } from '@/contexts/StoreContext';
-import { notaAutomatica } from '@/lib/notaAuto';
+import { notaAutomatica, notaDoEstorno } from '@/lib/notaAuto';
 
 const QR_PLACEHOLDER_EQUIPMENT = '__QR_WALKIN_PLACEHOLDER__';
 const FULL_QUERY_LIMIT = 200;
@@ -582,10 +582,15 @@ export function useServiceOrders() {
   // Pagamento não é apagado: é ESTORNADO (sai da OS; no caixa fica o original riscado + o estorno com motivo).
   const deletePaymentMutation = useMutation({
     mutationFn: async ({ id, motivo }: { id: string; motivo: string }) => {
+      // A OS do pagamento (o pagamento some com o estorno): para conferir a nota fiscal dela depois
+      const { data: pag } = await (supabase as unknown as SupabaseClient).from('payments').select('order_id').eq('id', id).maybeSingle();
       const { error } = await (supabase as unknown as SupabaseClient).rpc('estornar_pagamento_os', { p_id: id, p_motivo: motivo });
       if (error) throw error;
+      return (pag as { order_id?: string } | null)?.order_id ?? null;
     },
-    onSuccess: () => {
+    onSuccess: (orderId, vars) => {
+      // Nota fiscal da OS: cancela se ainda está no prazo (o pagamento certo gera nota nova); fora do prazo só avisa
+      void notaDoEstorno(storeId, 'os', orderId, vars.motivo).then(() => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
       queryClient.invalidateQueries({ queryKey: ['service-orders'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow-summary'] });

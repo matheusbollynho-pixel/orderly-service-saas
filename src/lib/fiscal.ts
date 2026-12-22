@@ -31,6 +31,9 @@ export interface NotaFiscal {
   destinatario_nome?: string | null;
   cce_quantidade?: number;
   cce_ultima?: string | null;
+  /** Estorno fora do prazo de cancelar (ou devolução parcial): precisa da nota de devolução */
+  devolucao_pendente_em?: string | null;
+  devolucao_pendente_motivo?: string | null;
   cce_protocolo?: string | null;
   cce_em?: string | null;
 }

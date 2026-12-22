@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { useStore } from '@/contexts/StoreContext';
+import { notaDoEstorno } from '@/lib/notaAuto';
 import { buscarTodas } from '@/lib/buscarTodas';
 
 export interface PaymentEntry {
@@ -325,12 +326,14 @@ export function useBalcao(opcoes: { recentes?: boolean } = {}) {
       });
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_d, vars) => {
       queryClient.invalidateQueries({ queryKey: ['balcao-orders'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow-summary'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-products'] });
       toast.success('Nota cancelada.');
+      // Nota fiscal da venda: cancela se ainda está no prazo; senão avisa que precisa de devolução
+      void notaDoEstorno(storeId, 'balcao', vars.orderId, vars.cancelReason).then(() => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
     },
     onError: (e: Error) => toast.error(`Erro ao cancelar: ${e.message}`),
   });

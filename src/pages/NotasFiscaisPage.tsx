@@ -110,6 +110,10 @@ export default function NotasFiscaisPage({ onAbrirVenda, filtroInicial }: { onAb
   // Nota de devolução é entrada: não soma como venda
   const totalAut = autorizadas.filter((n) => n.origem !== 'devolucao').reduce((s, n) => s + (Number(n.valor) || 0), 0);
   const problemas = notas.filter((n) => FILTROS[2].vale(n.status));
+  // Estorno fora do prazo de cancelar: a nota segue autorizada e precisa da nota de devolução (até ela sair)
+  const comDevolucao = new Set(notas.filter((d) => d.origem === 'devolucao' && !['rejeitada', 'erro', 'cancelada', 'denegada', 'inutilizada'].includes(d.status)).map((d) => d.nota_origem_id));
+  const precisaDevolucao = (n: NotaFiscal) => !!n.devolucao_pendente_em && n.status === 'autorizada' && !comDevolucao.has(n.id);
+  const faltaDevolucao = notas.filter(precisaDevolucao);
 
   // Nota "processando" (emissão ou cancelamento): a Spedy não avisa o sistema quando a SEFAZ responde.
   // Consulta sozinha a cada 5 s (até 2 min), igual à tela da venda, para o "Cancelada" aparecer sem clicar.
@@ -197,6 +201,12 @@ export default function NotasFiscaisPage({ onAbrirVenda, filtroInicial }: { onAb
             <div className="rounded-xl border bg-card p-3"><p className="text-xs text-muted-foreground">Canceladas</p><p className="text-lg font-bold">{notas.filter((n) => n.status === 'cancelada').length}</p><p className="text-[11px] text-muted-foreground">no período</p></div>
           </div>
 
+          {faltaDevolucao.length > 0 && (
+            <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-600">
+              {faltaDevolucao.length === 1 ? '1 nota precisa' : `${faltaDevolucao.length} notas precisam`} de nota de devolução: a venda foi estornada depois do prazo de cancelar. Procure o aviso amarelo na lista e use o botão Devolução.
+            </p>
+          )}
+
           <div className="flex flex-wrap items-center gap-1.5">
             {FILTROS.map((f) => (
               <Button key={f.id} size="sm" className="h-7 text-xs" variant={filtro === f.id ? 'default' : 'outline'} onClick={() => setFiltro(f.id)}>{f.nome}</Button>
@@ -243,6 +253,11 @@ export default function NotasFiscaisPage({ onAbrirVenda, filtroInicial }: { onAb
                     {(n.motivo || n.cancel_motivo) && (n.status !== 'autorizada' || n.motivo) && (
                       <p className={`mt-1 rounded-md px-2 py-1 text-[11px] ${n.status === 'cancelada' ? 'bg-muted text-muted-foreground' : n.status === 'autorizada' ? 'bg-amber-500/10 text-amber-600' : 'bg-red-500/10 text-red-500'}`}>
                         {n.status === 'cancelada' ? `Motivo: ${n.cancel_motivo ?? ''}` : n.motivo}
+                      </p>
+                    )}
+                    {precisaDevolucao(n) && (
+                      <p className="mt-1 rounded-md bg-amber-500/10 px-2 py-1 text-[11px] text-amber-600">
+                        Precisa de nota de devolução: {n.devolucao_pendente_motivo ?? 'venda estornada depois do prazo de cancelar.'}
                       </p>
                     )}
                     {['rejeitada', 'denegada', 'erro'].includes(n.status) && n.motivo && (

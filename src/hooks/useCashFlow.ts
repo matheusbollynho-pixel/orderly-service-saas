@@ -5,7 +5,7 @@ import { CashFlow, CashFlowSummary, CashFlowPeriodSummary } from '@/types/servic
 import { toast } from 'sonner';
 import { useStore } from '@/contexts/StoreContext';
 import { semEstornosAnulados } from '@/lib/caixaEstorno';
-import { notaAutomatica } from '@/lib/notaAuto';
+import { notaAutomatica, notaDoEstorno } from '@/lib/notaAuto';
 
 export function useCashFlow(selectedDate?: string) {
   const queryClient = useQueryClient();
@@ -183,12 +183,14 @@ export function useCashFlow(selectedDate?: string) {
       const { error } = await (supabase as unknown as SupabaseClient).rpc('estornar_lancamento_caixa', { p_id: id, p_motivo: motivo });
       if (error) throw error;
     },
-    onSuccess: () => {
+    onSuccess: (_d, vars) => {
       queryClient.invalidateQueries({ queryKey: ['cash-flow'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow-summary'] });
       queryClient.invalidateQueries({ queryKey: ['cash-flow-period'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-products'] });
       toast.success('Estornado. O valor contrário foi lançado no caixa de hoje.');
+      // Venda lançada no caixa com nota fiscal: cancela a nota se ainda está no prazo
+      void notaDoEstorno(storeId, 'caixa', vars.id, vars.motivo);
     },
     onError: (error: Error) => {
       toast.error(`Erro ao estornar: ${error.message}`);

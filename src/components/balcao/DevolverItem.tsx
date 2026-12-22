@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
+import { notaDoEstorno } from '@/lib/notaAuto';
 import { Loader2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -65,6 +66,9 @@ export function DevolverItemDialog({ item, restante, descontoPct, noFiado, onClo
     for (const k of ['balcao-devolucoes', 'balcao-orders', 'cash-flow', 'cash-flow-summary', 'inventory-products', 'inventory-movements', 'fiados', 'fiado-cliente']) {
       qc.invalidateQueries({ queryKey: [k] });
     }
+    // Venda com nota fiscal: voltou parte dos itens → a nota fica marcada "precisa nota de devolução"
+    const { data: it } = await db.from('balcao_items').select('order_id, store_id').eq('id', item.id).maybeSingle();
+    if (it?.order_id) void notaDoEstorno(it.store_id, 'balcao_item', it.order_id, detalhe.trim() ? `${motivo} — ${detalhe.trim()}` : motivo);
     window.dispatchEvent(new Event('sync:fiados'));
     onClose();
   };

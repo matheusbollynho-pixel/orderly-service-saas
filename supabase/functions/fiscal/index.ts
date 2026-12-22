@@ -1362,6 +1362,91 @@ Deno.serve(async (req) => {
       return resp({ avisos, ambiente: amb, conferido_em: new Date().toISOString() })
     }
 
+    // ---------------------------------------------------------------- estorno no sistema → nota
+    // { acao:'estorno_nota', origem:'balcao'|'balcao_item'|'caixa'|'os', id, motivo }. Chamado pelo app logo depois do
+    // estorno (cancelar venda do balcão, estornar lançamento do caixa, estornar pagamento da OS, devolver item).
+    // No prazo (NFC-e 30 min, NF-e 24 h, contados da autorização) a nota é CANCELADA. Fora do prazo, ou se voltou só
+    // parte dos itens, não dá para cancelar: a nota fica marcada "precisa nota de devolução". Pagamento de OS estornado
+    // fora do prazo só avisa (o estorno pode ser só para corrigir a forma de pagamento; a venda continua valendo).
+    if (p.acao === 'estorno_nota') {
+      const { data: pode } = await comoUsuario.rpc('pode_acao', { acao: 'estornar' })
+      if (pode !== true) return erro('Sem permissão de estorno.', 403)
+      const origem = String(p.origem ?? '')
+      const refId = String(p.id ?? '')
+      const coluna = origem === 'caixa' ? 'cash_flow_id' : origem === 'os' ? 'order_id' : (origem === 'balcao' || origem === 'balcao_item') ? 'balcao_order_id' : null
+      if (!coluna || !refId) return erro('Informe de onde veio o estorno.')
+      type NotaEstorno = { id: string; modelo: string; status: string; numero: number | null; emissor_id: string | null; fornecedor_nota_id: string | null; ambiente: string; autorizada_em: string | null; created_at: string }
+      const campos = 'id, modelo, status, numero, emissor_id, fornecedor_nota_id, ambiente, autorizada_em, created_at'
+      const { data: ns } = await admin.from('notas_fiscais').select(campos)
+        .eq('store_id', loja).eq(coluna, refId).in('modelo', DE_PRODUTO).neq('origem', 'devolucao')
+      // Venda/OS que foi para o fiado: a nota é do fiado (fiado_id), não da venda
+      let doFiado: NotaEstorno[] = []
+      if (origem !== 'caixa') {
+        const { data: fs } = await admin.from('fiados').select('id').eq('store_id', loja)
+          .eq('origin_type', origem === 'os' ? 'os' : 'balcao').eq('origin_id', refId)
+        const ids = ((fs ?? []) as { id: string }[]).map((f) => f.id)
+        if (ids.length) {
+          const { data: nf } = await admin.from('notas_fiscais').select(campos)
+            .eq('store_id', loja).in('fiado_id', ids).in('modelo', DE_PRODUTO).neq('origem', 'devolucao')
+          doFiado = (nf ?? []) as NotaEstorno[]
+        }
+      }
+      const vistas = new Set<string>()
+      const vivas = [...((ns ?? []) as NotaEstorno[]), ...doFiado].filter((n) => !MORTAS.includes(n.status) && !vistas.has(n.id) && !!vistas.add(n.id))
+      const justificativa = `Estorno da venda no sistema: ${String(p.motivo ?? '').replace(/\s+/g, ' ').trim() || 'venda desfeita'}`.slice(0, 255)
+      const saida: { nota_id: string; numero: number | null; modelo: string; resultado: 'cancelada' | 'cancelando' | 'devolucao' | 'mantida'; motivo?: string }[] = []
+      for (const n0 of vivas) {
+        let n = n0
+        const consultarFn = n.modelo === 'nfe' ? spedy.consultarNfe : spedy.consultarNfce
+        const cancelarFn = n.modelo === 'nfe' ? spedy.cancelarNfe : spedy.cancelarNfce
+        const podeFalar = !!(n.fornecedor_nota_id && n.emissor_id)
+        // Ainda processando: confere na Spedy antes de decidir
+        if (n.status !== 'autorizada' && podeFalar) {
+          const r = await consultarFn(n.ambiente as Ambiente, await chaveDoEmissor(n.emissor_id!), n.fornecedor_nota_id!).catch(() => null)
+          if (r) {
+            await salvarRetorno(n.id, r)
+            const { data: atual } = await admin.from('notas_fiscais').select('status, autorizada_em').eq('id', n.id).single()
+            n = { ...n, status: atual?.status ?? n.status, autorizada_em: atual?.autorizada_em ?? n.autorizada_em }
+          }
+          if (MORTAS.includes(n.status)) continue
+        }
+        const prazoMs = (n.modelo === 'nfce' ? 30 : 24 * 60) * 60_000 - 60_000 // 1 min de folga para a SEFAZ
+        const noPrazo = Date.now() - new Date(n.autorizada_em ?? n.created_at).getTime() < prazoMs
+        if (origem !== 'balcao_item' && n.status === 'autorizada' && podeFalar && noPrazo) {
+          try {
+            const chave = await chaveDoEmissor(n.emissor_id!)
+            await cancelarFn(n.ambiente as Ambiente, chave, n.fornecedor_nota_id!, justificativa)
+            const r = await consultarFn(n.ambiente as Ambiente, chave, n.fornecedor_nota_id!).catch(() => null)
+            const foi = r?.status === 'cancelada'
+            await admin.from('notas_fiscais').update({
+              status: foi ? 'cancelada' : 'processando', cancel_motivo: justificativa,
+              cancelada_em: foi ? new Date().toISOString() : null, updated_at: new Date().toISOString(),
+            }).eq('id', n.id)
+            saida.push({ nota_id: n.id, numero: n.numero, modelo: n.modelo, resultado: foi ? 'cancelada' : 'cancelando' })
+            continue
+          } catch (e) {
+            const motivo = `Não consegui cancelar a nota: ${String((e as Error).message).slice(0, 200)}. Cancele em Notas fiscais (prazo da NFC-e: 30 min).`
+            await admin.from('notas_fiscais').update({ devolucao_pendente_em: new Date().toISOString(), devolucao_pendente_motivo: motivo }).eq('id', n.id)
+            saida.push({ nota_id: n.id, numero: n.numero, modelo: n.modelo, resultado: 'devolucao', motivo })
+            continue
+          }
+        }
+        if (origem === 'os' && n.status === 'autorizada') {
+          saida.push({ nota_id: n.id, numero: n.numero, modelo: n.modelo, resultado: 'mantida',
+            motivo: 'Passou do prazo de cancelar: a nota continua valendo. Se a peça voltou, emita a nota de devolução em Notas fiscais.' })
+          continue
+        }
+        const motivo = origem === 'balcao_item'
+          ? 'Voltou parte dos itens: nota não se cancela pela metade, precisa da nota de devolução.'
+          : n.status !== 'autorizada'
+            ? 'A nota ainda não estava autorizada na hora do estorno: confira em Notas fiscais e cancele se ela autorizar.'
+            : `Passou do prazo de cancelar (${n.modelo === 'nfce' ? '30 min' : '24 h'}): precisa da nota de devolução.`
+        await admin.from('notas_fiscais').update({ devolucao_pendente_em: new Date().toISOString(), devolucao_pendente_motivo: motivo }).eq('id', n.id)
+        saida.push({ nota_id: n.id, numero: n.numero, modelo: n.modelo, resultado: 'devolucao', motivo })
+      }
+      return resp({ notas: saida })
+    }
+
     // ---------------------------------------------------------------- consultar / cancelar uma nota da loja
     const { data: nota } = await admin.from('notas_fiscais').select('id, modelo, emissor_id, fornecedor_nota_id, status, ambiente')
       .eq('id', p.nota_id).eq('store_id', loja).maybeSingle()
