@@ -6,6 +6,21 @@ export interface PagamentoOs { method: string | null; amount: number | string | 
 
 const r2 = (v: number) => Math.round(v * 100) / 100
 
+/** Descrição como a loja conferiu (espaços juntados). A memória do banco normaliza o resto (acento, maiúscula). */
+export const descricaoLimpa = (t: unknown) => String(t ?? '').replace(/\s+/g, ' ').trim()
+
+/**
+ * Linhas digitadas à mão (sem produto) que a loja marcou: 'servico' passa a contar como serviço (is_service) e
+ * 'fora' sai da lista. Produto do estoque não muda. `tipos`: descrição limpa → tipo.
+ */
+export function aplicarTipos<T extends { product_id?: string | null; is_service?: boolean | null }>(
+  linhas: T[], tipos: Map<string, string>, desc: (l: T) => unknown,
+): T[] {
+  if (!tipos.size) return linhas
+  const tipo = (l: T) => (l.product_id ? undefined : tipos.get(descricaoLimpa(desc(l))))
+  return linhas.filter((l) => tipo(l) !== 'fora').map((l) => (tipo(l) === 'servico' ? { ...l, is_service: true } : l))
+}
+
 /** "2", "1,5", "2 un", "0.5 lt" → número (texto livre da OS). */
 export function qtdDoTexto(t: string | number | null | undefined): number {
   if (typeof t === 'number') return t

@@ -14,7 +14,7 @@
 // A loja é sempre a do usuário logado; módulo fiscal precisa estar ligado na loja.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { strToU8, zipSync } from 'https://esm.sh/fflate@0.8.2'
-import { pecasDaOs, qtdDoTexto, servicosDaOs } from '../_shared/fiscal/os.ts'
+import { aplicarTipos, descricaoLimpa, pecasDaOs, qtdDoTexto, servicosDaOs } from '../_shared/fiscal/os.ts'
 import { liquidoPorUnidade, montarNotaFiado, montarNotaFiadoVenda, recebimentosDoCrediario, type ItemFiadoNota, type NotaFiadoFeita, type PagamentoFiadoNota } from '../_shared/fiscal/notaFiado.ts'
 import { checkupFiscal } from '../_shared/fiscal/conferente.ts'
 import { agoraBrasilia, autorizadosXml, documentoValido, itemComSt, montarConciliacao, montarNfce, montarNfe, montarNfse, spedy, type ConfigNfse, type Destinatario, type ItemVenda, type PadroesFiscais, type Ambiente, type RetornoNota } from '../_shared/fiscal/spedy.ts'
@@ -127,6 +127,21 @@ Deno.serve(async (req) => {
     // Itens com os dados fiscais do cadastro do produto. Item digitado à mão (sem produto) usa o que a loja
     // conferiu para aquela descrição (fiscal_itens_avulsos); se nunca foi conferido, a nota não sai (FaltaConferir).
     // A "Taxa de entrega" do pedido do site é exceção: na NF-e ela vira frete e sai da lista de itens.
+    // Linha digitada à mão que a loja marcou como serviço ou "não entra na nota" (fiscal_itens_tipo):
+    // 'servico' conta como serviço (vai para a NFS-e se a loja emite NFS-e; na NFC-e nunca); 'fora' sai das duas notas.
+    // Roda ANTES de separar peças e serviço, para o desconto e as formas de pagamento serem divididos certo.
+    const descrDe = descricaoLimpa
+    const tiposDigitados = async (descricoes: unknown[]) => {
+      const tipos = new Map<string, string>()
+      const soltas = [...new Set(descricoes.map(descrDe).filter(Boolean))]
+      if (!soltas.length) return tipos
+      const { data, error } = await admin.rpc('fiscal_itens_tipo_ler', { p_descricoes: soltas, p_store_id: loja })
+      if (error) throw new Error(`Não consegui ler quais itens digitados à mão são serviço: ${error.message}`)
+      for (const x of (data ?? []) as { descricao: string; tipo: string }[]) tipos.set(x.descricao, x.tipo)
+      return tipos
+    }
+    const separarDigitados = async <T extends { product_id: string | null; is_service?: boolean | null }>(linhas: T[], desc: (l: T) => unknown): Promise<T[]> =>
+      aplicarTipos(linhas, await tiposDigitados(linhas.filter((l) => !l.product_id).map(desc)), desc)
     const itensComFiscal = async (linhas: { description: string; quantity: number; unit_price: number; product_id: string | null }[]): Promise<ItemVenda[]> => {
       const ids = [...new Set(linhas.map((i) => i.product_id).filter(Boolean))] as string[]
       const { data: prods } = ids.length
@@ -281,6 +296,11 @@ Deno.serve(async (req) => {
             linha = { ...linha, product_id: mv.product_id }
           }
         }
+        if (!linha.product_id) {
+          const tipo = (await tiposDigitados([linha.description])).get(descrDe(linha.description))
+          if (tipo === 'servico') return 'Este lançamento é serviço (mão de obra): não sai NFC-e.'
+          if (tipo === 'fora') return 'Este lançamento foi marcado como "não entra na nota".'
+        }
         return {
           coluna: 'cash_flow_id', id: c.id, origem: 'caixa', nome: 'venda do caixa', itens: await itensComFiscal([linha]), desconto: 0,
           formas: [{ forma: c.payment_method || 'dinheiro', valor: num(c.amount) }], cpf: null, online: !!c.venda_online, ref: null,
@@ -293,7 +313,7 @@ Deno.serve(async (req) => {
         if (!os) return 'OS não encontrada.'
         if (!['concluida', 'concluida_entregue'].includes(os.status)) return 'Só dá para emitir nota de OS pronta ou entregue.'
         if (await foiProFiado('os', os.id)) return 'Esta OS foi para o fiado: a nota sai a cada pagamento do fiado (tela Fiados).'
-        const pc = pecasDaOs(os.materials ?? [], os.payments ?? [])
+        const pc = pecasDaOs(await separarDigitados(os.materials ?? [], (m) => m.descricao), os.payments ?? [])
         if (!pc.linhas.length) return 'Esta OS não tem peças com valor. A mão de obra vai na nota de serviço (NFS-e).'
         const totalOs = (os.materials ?? []).reduce((s: number, m: { valor: number | null; quantidade: string | number | null }) => s + num(m.valor) * qtdDoTexto(m.quantidade), 0)
         const quitado = (os.payments ?? []).reduce((s: number, x: { amount: number | null; discount_amount: number | null }) => s + num(x.amount) + num(x.discount_amount), 0)
@@ -310,7 +330,7 @@ Deno.serve(async (req) => {
       if (venda.status !== 'finalizada') return 'Só dá para emitir nota de venda finalizada.'
       if (await foiProFiado('balcao', venda.id)) return 'Esta venda foi para o fiado: a nota sai a cada pagamento do fiado (tela Fiados).'
       // Item marcado como serviço não vai na NFC-e (nota de mercadoria); o desconto da venda é dividido pelo peso
-      const todos = (venda.balcao_items ?? []) as { description: string; quantity: number; unit_price: number; product_id: string | null; is_service?: boolean | null }[]
+      const todos = await separarDigitados((venda.balcao_items ?? []) as { description: string; quantity: number; unit_price: number; product_id: string | null; is_service?: boolean | null }[], (i) => i.description)
       const produtos = todos.filter((i) => !i.is_service)
       if (!produtos.length) return 'Esta venda só tem serviço: não sai NFC-e (mercadoria).'
       const brutoTudo = todos.reduce((s, i) => s + num(i.quantity) * num(i.unit_price), 0)
@@ -475,7 +495,7 @@ Deno.serve(async (req) => {
           .select('id, discount_amount, payment_methods, venda_online, created_at, balcao_items(id, description, quantity, unit_price, product_id, is_service)')
           .eq('id', fiado.origin_id).eq('store_id', loja).maybeSingle()
         if (!v) return erro('Venda do fiado não encontrada.')
-        const linhas = (v.balcao_items ?? []) as { id: string; description: string | null; quantity: number; unit_price: number; product_id: string | null; is_service: boolean | null }[]
+        const linhas = await separarDigitados((v.balcao_items ?? []) as { id: string; description: string | null; quantity: number; unit_price: number; product_id: string | null; is_service: boolean | null }[], (i) => i.description)
         const bruto = linhas.reduce((s, i) => s + num(i.quantity) * num(i.unit_price), 0)
         for (const i of linhas) {
           if (i.is_service || !(num(i.quantity) > 0) || !(num(i.unit_price) > 0)) continue
@@ -497,7 +517,7 @@ Deno.serve(async (req) => {
           .select('id, materials(id, descricao, quantidade, valor, is_service, product_id), payments(id, method, amount, discount_amount, created_at, asaas_conta)')
           .eq('id', fiado.origin_id).eq('store_id', loja).maybeSingle()
         if (!os) return erro('OS do fiado não encontrada.')
-        const mats = (os.materials ?? []) as { id: string; descricao: string | null; quantidade: string | number | null; valor: number | null; is_service: boolean | null; product_id: string | null }[]
+        const mats = await separarDigitados((os.materials ?? []) as { id: string; descricao: string | null; quantidade: string | number | null; valor: number | null; is_service: boolean | null; product_id: string | null }[], (m) => m.descricao)
         const pags = (os.payments ?? []) as { id: string; method: string | null; amount: number | null; discount_amount: number | null; created_at: string; asaas_conta: 'pecas' | 'servicos' | null }[]
         const bruto = mats.reduce((s, m) => s + Math.max(qtdDoTexto(m.quantidade), 0) * Math.max(num(m.valor), 0), 0)
         const desconto = pags.reduce((s, x) => s + num(x.discount_amount), 0)
@@ -895,7 +915,7 @@ Deno.serve(async (req) => {
       if (!os) return erro('OS não encontrada.')
       if (!['concluida', 'concluida_entregue'].includes(os.status)) return erro('Só dá para emitir nota de OS pronta ou entregue.')
       if (await foiProFiado('os', os.id)) return erro('Esta OS foi para o fiado: a nota de serviço do fiado ainda não sai pelo sistema.')
-      const sv = servicosDaOs(os.materials ?? [], os.payments ?? [])
+      const sv = servicosDaOs(await separarDigitados(os.materials ?? [], (m) => m.descricao), os.payments ?? [])
       if (!sv.linhas.length) return erro('Esta OS não tem serviço (mão de obra) com valor: não sai NFS-e.')
 
       const { data: anteriores } = await admin.from('notas_fiscais').select('id, status')

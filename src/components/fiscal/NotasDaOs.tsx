@@ -1,10 +1,11 @@
 // Notas da OS: peças (NFC-e/NF-e, em NotaFiscalVenda) e mão de obra (NFS-e), com um botão que emite as duas.
 // A NFS-e só aparece se a loja ligou a nota de serviço em Configurações › Nota fiscal.
 import { useEffect, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ChevronDown, FileText, Loader2, MessageCircle, ReceiptText, RefreshCw, Wrench } from 'lucide-react';
 import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { fmtCpf } from '@/lib/precoCliente';
@@ -26,7 +27,8 @@ const docServico = (v: string | null | undefined) => {
   return cpfValido(d) || cnpjValido(d) ? d : null;
 };
 
-type MaterialOs = { quantidade?: string | number | null; valor?: number | string | null; is_service?: boolean | null };
+type MaterialOs = { descricao?: string | null; quantidade?: string | number | null; valor?: number | string | null; is_service?: boolean | null; product_id?: string | null };
+const descr = (t: unknown) => String(t ?? '').replace(/\s+/g, ' ').trim();
 type Props = {
   orderId: string; materials: MaterialOs[];
   clientCpf?: string | null; clientPhone?: string | null; clientId?: string | null; clientNome?: string | null;
@@ -39,8 +41,24 @@ export function NotasDaOs(props: Props) {
   const ativo = !!s?.fiscal_ativo;
   const nfse = ativo && !!s?.fiscal_nfse_ativo;
   const comValor = (m: MaterialOs) => qtd(m.quantidade) > 0 && (Number(m.valor) || 0) > 0;
-  const temPecas = materials.some((m) => !m.is_service && comValor(m));
-  const temServico = materials.some((m) => !!m.is_service && comValor(m));
+  // Linha digitada à mão que a loja marcou como serviço ou "não entra na nota" (mesma regra do servidor)
+  const digitadas = [...new Set(materials.filter((m) => !m.product_id && comValor(m)).map((m) => descr(m.descricao)).filter(Boolean))].sort();
+  const { data: tipos } = useQuery({
+    queryKey: ['fiscal-itens-tipo', digitadas],
+    enabled: nfse && digitadas.length > 0,
+    staleTime: 60_000,
+    queryFn: async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase as any).rpc('fiscal_itens_tipo_ler', { p_descricoes: digitadas });
+      if (error) throw error;
+      return new Map(((data ?? []) as { descricao: string; tipo: string }[]).map((x) => [x.descricao, x.tipo]));
+    },
+  });
+  const tipoDe = (m: MaterialOs) => (m.product_id ? undefined : tipos?.get(descr(m.descricao)));
+  const entra = (m: MaterialOs) => comValor(m) && tipoDe(m) !== 'fora';
+  const ehServico = (m: MaterialOs) => !!m.is_service || tipoDe(m) === 'servico';
+  const temPecas = materials.some((m) => entra(m) && !ehServico(m));
+  const temServico = materials.some((m) => entra(m) && ehServico(m));
   const { data: notaPecas } = useNotaDaVenda(orderId, nfse && temPecas, 'order_id', 'produto');
   const { data: notaServ } = useNotaDaVenda(orderId, nfse && temServico, 'order_id', 'servico');
   const qc = useQueryClient();

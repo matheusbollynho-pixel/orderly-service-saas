@@ -4,6 +4,8 @@
 // sozinho: quem quiser ajuda aperta "Preencher com IA" (assistente, fiscal-sugerir-itens: NCM/unidade pela IA ou por
 // outras lojas, CEST pela tabela oficial) e confere. Ou escolhe o NCM à mão. Grava e a nota sai de novo.
 // Da próxima vez, a mesma descrição já vem conferida (não pergunta de novo).
+// Linha que não é peça (mão de obra lançada como peça, "teste", "diferença") a loja marca como Serviço ou
+// "Não entra na nota" (fiscal_itens_tipo): sai da NFC-e; serviço vai para a NFS-e só se a loja emite NFS-e.
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -45,8 +47,11 @@ const ORIGEM = [
 ] as const;
 
 interface CestOpcao { cest: string; descricao: string }
+type Tipo = 'peca' | 'servico' | 'fora';
+const TIPOS: [Tipo, string][] = [['peca', 'Peça'], ['servico', 'Serviço (mão de obra)'], ['fora', 'Não entra na nota']];
 interface Linha {
   descricao: string;
+  tipo: Tipo;
   ncm: string | null;
   ncm_descricao: string | null;
   /** Outros NCM possíveis para o item (todos existem na tabela oficial) */
@@ -79,7 +84,7 @@ export const EVENTO_NOTA_EMITIDA = 'fiscal-nota-emitida-apos-conferencia';
 type Padrao = { csosn: string; cfop: string; origem: number };
 const PADRAO_FIXO: Padrao = { csosn: '102', cfop: '5102', origem: 0 };
 const linhaVazia = (descricao: string, p: Padrao): Linha => ({
-  descricao, ncm: null, ncm_descricao: null, ncm_opcoes: [], fonte: null, motivo: null, unidade: 'UN',
+  descricao, tipo: 'peca', ncm: null, ncm_descricao: null, ncm_opcoes: [], fonte: null, motivo: null, unidade: 'UN',
   cest: null, cest_opcoes: [], csosn: p.csosn, cfop: p.cfop, origem: p.origem,
 });
 /** CSOSN/CFOP/origem que a loja já usa (Configurações › Nota fiscal). Não é IA. */
@@ -130,15 +135,18 @@ export function ConferenciaFiscalHost() {
 
   // Assistente: sugere NCM, unidade e CEST. Não mexe no que a pessoa já escolheu à mão.
   const preencherComIa = async () => {
-    const alvo = linhas.filter((l) => l.fonte !== 'manual').map((l) => l.descricao);
-    if (!alvo.length) { toast.info('Todos os itens já têm NCM escolhido à mão.'); return; }
+    const alvo = linhas.filter((l) => l.tipo === 'peca' && l.fonte !== 'manual').map((l) => l.descricao);
+    if (!alvo.length) { toast.info('Nenhuma peça sem NCM escolhido à mão.'); return; }
     setIaRodando(true);
     setAvisoIa(null);
     try {
       const { data, error } = await supabase.functions.invoke('fiscal-sugerir-itens', { body: { descricoes: alvo } });
       if (error || data?.error) throw new Error(data?.error ?? error?.message);
       const porDescricao = new Map(((data.itens ?? []) as Linha[]).map((x) => [x.descricao, x]));
-      setLinhas((ls) => ls.map((l) => (l.fonte === 'manual' ? l : porDescricao.get(l.descricao) ?? l)));
+      setLinhas((ls) => ls.map((l) => {
+        const s = l.tipo === 'peca' && l.fonte !== 'manual' ? porDescricao.get(l.descricao) : undefined;
+        return s ? { ...s, tipo: 'peca' } : l;
+      }));
       setAvisoIa(AVISO_IA[data.ia as string] ?? null);
       setIaUsada(true);
     } catch (e) {
@@ -171,18 +179,26 @@ export function ConferenciaFiscalHost() {
     });
   };
 
-  const faltaNcm = linhas.filter((l) => !l.ncm).length;
+  const faltaNcm = linhas.filter((l) => l.tipo === 'peca' && !l.ncm).length;
 
   const salvarEEmitir = async () => {
     if (!corpo || faltaNcm) return;
     setSalvando(true);
     try {
-      const { error } = await db.rpc('fiscal_itens_avulsos_conferir', {
-        p_itens: linhas.map((l) => ({
-          descricao: l.descricao, ncm: l.ncm, unidade: l.unidade, cest: l.cest, csosn: l.csosn, cfop: l.cfop, origem: l.origem,
-        })),
-      });
-      if (error) { toast.error(error.message); return; }
+      const pecas = linhas.filter((l) => l.tipo === 'peca');
+      const outras = linhas.filter((l) => l.tipo !== 'peca');
+      if (pecas.length) {
+        const { error } = await db.rpc('fiscal_itens_avulsos_conferir', {
+          p_itens: pecas.map((l) => ({
+            descricao: l.descricao, ncm: l.ncm, unidade: l.unidade, cest: l.cest, csosn: l.csosn, cfop: l.cfop, origem: l.origem,
+          })),
+        });
+        if (error) { toast.error(error.message); return; }
+      }
+      if (outras.length) {
+        const { error } = await db.rpc('fiscal_itens_tipo_marcar', { p_itens: outras.map((l) => ({ descricao: l.descricao, tipo: l.tipo })) });
+        if (error) { toast.error(error.message); return; }
+      }
       setAberto(false);
       toast.success('Dados fiscais conferidos. Emitindo a nota...');
       try {
@@ -211,7 +227,7 @@ export function ConferenciaFiscalHost() {
           </DialogHeader>
           <p className="text-sm text-muted-foreground -mt-2">
             {linhas.length === 1 || carregando ? 'Este item foi digitado à mão' : `Estes ${linhas.length} itens foram digitados à mão`} (sem produto no estoque).
-            Confira antes da nota sair. A loja só confere uma vez: da próxima vez a mesma descrição já vem pronta.
+            Confira antes da nota sair (se não for peça, marque Serviço ou Não entra na nota). A loja só confere uma vez: da próxima vez a mesma descrição já vem pronta.
           </p>
           {carregando ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground py-6 justify-center"><Loader2 className="h-4 w-4 animate-spin" /> Abrindo…</p>
@@ -235,7 +251,22 @@ export function ConferenciaFiscalHost() {
               {linhas.map((l, i) => (
                 <div key={l.descricao} className="rounded-lg border border-border p-3 space-y-2">
                   <p className="font-semibold text-sm break-words">{l.descricao}</p>
+                  <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={`O que é "${l.descricao}"`}>
+                    {TIPOS.map(([v, n]) => (
+                      <button key={v} type="button" role="radio" aria-checked={l.tipo === v} onClick={() => mudar(i, { tipo: v })}
+                        className={`rounded-md border px-2.5 py-1 text-xs ${l.tipo === v ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-border hover:bg-muted'}`}>
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                  {l.tipo === 'servico' && (
+                    <p className="text-[11px] text-muted-foreground">Sai da nota das peças. Vai na nota de serviço (NFS-e) se a loja emite NFS-e; se não, fica de fora.</p>
+                  )}
+                  {l.tipo === 'fora' && (
+                    <p className="text-[11px] text-muted-foreground">Não entra em nenhuma nota (ex.: teste, diferença de valor).</p>
+                  )}
 
+                  {l.tipo === 'peca' && (<>
                   <div className="space-y-1">
                     <p className="text-[11px] font-medium text-muted-foreground uppercase">NCM</p>
                     {l.ncm ? (
@@ -327,6 +358,7 @@ export function ConferenciaFiscalHost() {
                       Ter CEST não quer dizer que tem substituição tributária. CSOSN e CFOP vêm do padrão da loja: troque só se este item tiver ST.
                     </p>
                   )}
+                  </>)}
                 </div>
               ))}
             </div>
