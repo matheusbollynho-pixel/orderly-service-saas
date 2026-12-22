@@ -24,7 +24,7 @@ type Fiscal = {
   fiscal_pis_aliquota?: number; fiscal_cofins_aliquota?: number; fiscal_ncm_padrao?: string | null;
   fiscal_cfop_padrao?: string; fiscal_csosn_padrao?: string; fiscal_origem_padrao?: number;
   fiscal_auto?: 'nao' | 'cartao' | 'todas'; fiscal_auto_formas?: string[] | null;
-  fiscal_contador_doc?: string | null;
+  fiscal_contador_doc?: string | null; fiscal_encaixe_auto?: boolean;
 };
 
 const CST_PIS = [
@@ -108,6 +108,8 @@ export function ConfigFiscal() {
   const autoSalvo = formasDaNotaAuto(f);
   const autoMudou = auto.length !== autoSalvo.length || auto.some((x) => !autoSalvo.includes(x));
   const salvarAuto = () => { void saveSettings({ fiscal_auto_formas: auto } as Partial<StoreSettings>).then(esquecerConfigNotaAuto); };
+  // Preenchimento automático (encaixe pela família aprovada): grava na hora, como um interruptor
+  const trocarEncaixe = (v: boolean) => { void saveSettings({ fiscal_encaixe_auto: v } as Partial<StoreSettings>); };
   const docContador = contador.replace(/\D/g, '');
   const contadorOk = !docContador || [11, 14].includes(docContador.length);
   const salvarContador = () => {
@@ -176,6 +178,20 @@ export function ConfigFiscal() {
         {!contadorOk && <p className="text-xs text-red-400">CPF/CNPJ do contador incompleto.</p>}
         <Button className="w-full" disabled={saving || !contadorOk} onClick={salvarContador}>{saving ? 'Salvando...' : 'Salvar contador'}</Button>
         <AcessoContador />
+      </div>
+
+      <div id="fiscal-encaixe" className="scroll-mt-4 transition-shadow border border-white/10 rounded-lg p-3 space-y-2 bg-black/20">
+        <p className="text-sm font-semibold text-neutral-200">Preenchimento automático dos dados fiscais</p>
+        <label className="flex items-start gap-2 text-sm text-neutral-200 cursor-pointer">
+          <input type="checkbox" className="h-4 w-4 mt-0.5 accent-emerald-500" checked={!!f.fiscal_encaixe_auto} disabled={saving}
+            onChange={(e) => trocarEncaixe(e.target.checked)} />
+          <span>Preencher sozinho NCM, CEST e CFOP do item digitado à mão de um jeito novo, pela família que a loja já aprovou</span>
+        </label>
+        <p className="text-[11px] text-neutral-500">
+          {f.fiscal_encaixe_auto
+            ? 'Ligado: a nota não para. O que foi preenchido sozinho aparece logo abaixo, em "Itens encaixados sozinhos", para você conferir depois.'
+            : 'Desligado: item escrito de um jeito novo abre a conferência antes da nota, para você ver e confirmar tudo.'}
+        </p>
       </div>
 
       <ItensEncaixados />

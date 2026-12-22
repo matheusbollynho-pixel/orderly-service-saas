@@ -685,7 +685,7 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
   const handleCancelar = async () => {
     if (notaFiscal?.status === 'autorizada' && !(await confirmar({
       titulo: `Esta venda tem nota fiscal nº ${notaFiscal.numero ?? ''} autorizada`,
-      descricao: 'Cancelar a venda NÃO cancela a nota na SEFAZ. Cancele a nota fiscal primeiro (em Mais › Notas fiscais, até 30 min depois de emitida) ou fale com o contador.',
+      descricao: 'Cancelar a venda também cancela a nota na SEFAZ, se ainda estiver no prazo (30 min depois de emitida). Passou do prazo: a nota fica marcada em Mais › Notas fiscais para emitir a nota de devolução.',
       verbo: 'Cancelar a venda mesmo assim', perigo: true,
     }))) return;
     setCancelReason('');

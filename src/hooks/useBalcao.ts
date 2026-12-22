@@ -7,6 +7,12 @@ import { useStore } from '@/contexts/StoreContext';
 import { notaDoEstorno } from '@/lib/notaAuto';
 import { buscarTodas } from '@/lib/buscarTodas';
 
+// Código do motivo (tela de cancelar venda) → texto que vai na justificativa do cancelamento da nota
+const MOTIVO_CANCELAMENTO: Record<string, string> = {
+  erro_lancamento: 'Erro de lancamento', preco: 'Cliente nao aprovou o valor', insatisfacao: 'Cliente insatisfeito',
+  produto_indisponivel: 'Produto indisponivel', outro: 'Outro motivo',
+};
+
 export interface PaymentEntry {
   method: string;
   amount: number;
@@ -333,7 +339,8 @@ export function useBalcao(opcoes: { recentes?: boolean } = {}) {
       queryClient.invalidateQueries({ queryKey: ['inventory-products'] });
       toast.success('Nota cancelada.');
       // Nota fiscal da venda: cancela se ainda está no prazo; senão avisa que precisa de devolução
-      void notaDoEstorno(storeId, 'balcao', vars.orderId, vars.cancelReason).then(() => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
+      const motivoNota = [MOTIVO_CANCELAMENTO[vars.cancelReason] ?? vars.cancelReason, vars.cancelNotes].filter(Boolean).join(' - ');
+      void notaDoEstorno(storeId, 'balcao', vars.orderId, motivoNota).then(() => queryClient.invalidateQueries({ queryKey: ['nota-venda'] }));
     },
     onError: (e: Error) => toast.error(`Erro ao cancelar: ${e.message}`),
   });
