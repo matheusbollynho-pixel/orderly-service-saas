@@ -23,6 +23,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Textarea } from '@/components/ui/textarea';
 import { ArrowLeft, Plus, Trash2, CheckCircle, XCircle, Package, Printer, Send, FileText, Link, Copy, CheckCheck, Loader2, HandCoins, Undo2 } from 'lucide-react';
 import { DevolverItemDialog, useDevolucoes } from '@/components/balcao/DevolverItem';
+import { notaDoFiadoNaVenda } from '@/lib/notaAuto';
 import { TaxaEntregaBairro, PREFIXO_TAXA_ENTREGA } from '@/components/balcao/TaxaEntregaBairro';
 import { toast } from 'sonner';
 import { sendWhatsAppText, sendWhatsAppDocument } from '@/lib/whatsappService';
@@ -391,7 +392,7 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
     })).filter(i => i.desc);
     const amountAlreadyPaid = paymentEntries.reduce((s, e) => s + e.amount, 0);
     const pending = Math.max(total - amountAlreadyPaid, 0);
-    const { error } = await supabase.from('fiados').insert([{
+    const { data: fiadoNovo, error } = await supabase.from('fiados').insert([{
       store_id: storeId!,
       origin_type: 'balcao',
       origin_id: order.id,
@@ -409,10 +410,12 @@ export function BalcaoNotaDetail({ order, isAdmin, onBack }: Props) {
       interest_rate_monthly: parseFloat(fiadoInterestRate) || 2,
       notes: fiadoNotes || null,
       status: 'pendente',
-    }]);
+    }]).select('id').single();
     setFiadoLoading(false);
     // Recado do banco (cliente não aprovado, passa do limite) aparece inteiro
     if (error) { toast.error(/aprovad|limite|cliente cadastrado/i.test(error.message) ? error.message : 'Erro ao registrar fiado'); return; }
+    // "Fiado (crediário)" marcado na nota automática: NFC-e na hora da venda (o pago agora + resto em crediário)
+    if (fiadoNovo?.id) void notaDoFiadoNaVenda(storeId, fiadoNovo.id);
 
     // Busca os itens frescos do banco para garantir type e product_id corretos
     const { data: freshItems } = await supabase

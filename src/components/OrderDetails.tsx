@@ -56,6 +56,7 @@ import { useTeamMembers } from '@/hooks/useTeamMembers';
 import { useStoreSettings, DEFAULT_INSPECTION_TERMS_TEXT, DEFAULT_DELIVERY_TERMS_TEXT } from '@/hooks/useStoreSettings';
 import { NotasDaOs } from '@/components/fiscal/NotasDaOs';
 import { useStore } from '@/contexts/StoreContext';
+import { notaDoFiadoNaVenda } from '@/lib/notaAuto';
 import { sendWhatsAppText, sendWhatsAppDocument } from '@/lib/whatsappService';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
@@ -722,7 +723,7 @@ export function OrderDetails({
       ...((m as { product_id?: string | null }).product_id ? { inventory_product_id: (m as { product_id?: string }).product_id } : {}),
     })).filter(i => i.desc);
 
-    const { error: fiadoErr } = await supabase.from('fiados').insert([{
+    const { data: fiadoNovo, error: fiadoErr } = await supabase.from('fiados').insert([{
       store_id: storeId!,
       origin_type: 'os',
       origin_id: order.id,
@@ -740,13 +741,15 @@ export function OrderDetails({
       status: 'pendente',
       // Quem foi escolhido em "Quem vai finalizar o pagamento?" (aparece no card do Fiado)
       responsavel_staff_id: paymentForm.finalized_by_staff_id || null,
-    }]);
+    }]).select('id').single();
 
     if (fiadoErr) {
       toast.error('Erro ao registrar fiado: ' + fiadoErr.message);
       setFiadoLoading(false);
       return;
     }
+    // "Fiado (crediário)" marcado na nota automática: NFC-e na hora da venda (o pago antes + resto em crediário)
+    if (fiadoNovo?.id) void notaDoFiadoNaVenda(storeId, fiadoNovo.id);
 
     const { error: osErr } = await supabase.from('service_orders').update({
       status: 'concluida_entregue',

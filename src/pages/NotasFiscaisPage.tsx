@@ -203,7 +203,7 @@ export default function NotasFiscaisPage({ onAbrirVenda, filtroInicial }: { onAb
 
           {faltaDevolucao.length > 0 && (
             <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-600">
-              {faltaDevolucao.length === 1 ? '1 nota precisa' : `${faltaDevolucao.length} notas precisam`} de nota de devolução: a venda foi estornada depois do prazo de cancelar. Procure o aviso amarelo na lista e use o botão Devolução.
+              {faltaDevolucao.length === 1 ? '1 nota precisa' : `${faltaDevolucao.length} notas precisam`} de nota de devolução: a venda foi estornada depois do prazo de cancelar ou voltou só parte dos itens. Procure o aviso amarelo na lista e use o botão Devolução.
             </p>
           )}
 

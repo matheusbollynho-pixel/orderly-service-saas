@@ -12,7 +12,7 @@ describe('NFC-e Spedy', () => {
   it('monta itens, impostos e total', () => {
     const c = montarNfce({ idIntegracao: 'abc', itens: [item()], desconto: 0, pagamentos: [{ forma: 'cartao', valor: 56 }] }, pad);
     expect(c.items[0]).toMatchObject({ code: '001', ncm: '40131090', cfop: 5102, unit: 'UN', quantity: 2, unitAmount: 28, totalAmount: 56, taxes: { icms: { origin: 0, csosn: 102 }, pis: { cst: 49 }, cofins: { cst: 49 } } });
-    expect(c.payments).toEqual([{ method: 'creditCard', amount: 56 }]);
+    expect(c.payments).toEqual([{ method: 'creditCard', amount: 56, card: { isIntegratedPayment: false } }]);
     expect(c.total).toEqual({ invoiceAmount: 56, productAmount: 56 });
     expect(c.presenceType).toBe('presence');
     expect('receiver' in c).toBe(false);
@@ -42,7 +42,7 @@ describe('NFC-e Spedy', () => {
   });
   it('pagamento dividido só vale se fechar com o total', () => {
     const ok = montarNfce({ idIntegracao: 'x', desconto: 0, itens: [item()], pagamentos: [{ forma: 'dinheiro', valor: 20 }, { forma: 'cartao_debito', valor: 36 }] }, pad);
-    expect(ok.payments).toEqual([{ method: 'money', amount: 20 }, { method: 'debitCard', amount: 36 }]);
+    expect(ok.payments).toEqual([{ method: 'money', amount: 20 }, { method: 'debitCard', amount: 36, card: { isIntegratedPayment: false } }]);
     const nao = montarNfce({ idIntegracao: 'x', desconto: 0, itens: [item()], pagamentos: [{ forma: 'dinheiro', valor: 0 }] }, pad);
     expect(nao.payments).toEqual([{ method: 'money', amount: 56 }]);
   });

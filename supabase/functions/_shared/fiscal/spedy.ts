@@ -116,6 +116,17 @@ export function formaSpedy(forma: string): string {
   return 'other'
 }
 
+/** Um pagamento da nota. Cartão leva o grupo <card> com tpIntegra 2 (maquininha não integrada ao sistema):
+ *  sem ele a SEFAZ rejeita com 391. A Spedy só preenchia sozinha no crédito; no débito a nota 4 da Bandara voltou rejeitada. */
+export function pagamentoNota(forma: string, valor: number) {
+  const method = formaSpedy(forma)
+  return {
+    method,
+    amount: r2(valor),
+    ...(method === 'creditCard' || method === 'debitCard' ? { card: { isIntegratedPayment: false } } : {}),
+  }
+}
+
 /** Recebimento informado na nota (evento de conciliação financeira, ECONF 110750) */
 export interface RecebimentoConciliar { forma: string; valor: number; quando: string }
 
@@ -270,8 +281,8 @@ export function montarNfce(v: VendaNfce, pad: PadroesFiscais, aj: AjustesNota = 
   const pags = v.pagamentos.filter((p) => p.valor > 0)
   const soma = r2(pags.reduce((s, p) => s + p.valor, 0))
   const payments = pags.length && Math.abs(soma - totalNota) < 0.01
-    ? pags.map((p) => ({ method: formaSpedy(p.forma), amount: r2(p.valor) }))
-    : [{ method: formaSpedy(pags[0]?.forma ?? v.pagamentos[0]?.forma ?? 'dinheiro'), amount: totalNota }]
+    ? pags.map((p) => pagamentoNota(p.forma, p.valor))
+    : [pagamentoNota(pags[0]?.forma ?? v.pagamentos[0]?.forma ?? 'dinheiro', totalNota)]
   // 000.000.000-00 (todos os dígitos iguais) = cliente sem documento: NFC-e sai como consumidor não identificado
   const cpfBruto = (v.cpf || '').replace(/\D/g, '')
   const cpf = /^(\d)\1+$/.test(cpfBruto) ? '' : cpfBruto
@@ -406,8 +417,8 @@ export function montarNfe(v: VendaNfe, pad: PadroesFiscais) {
     const pags = v.pagamentos.filter((p) => p.valor > 0)
     const somaPags = r2(pags.reduce((s, p) => s + p.valor, 0))
     payments = pags.length && Math.abs(somaPags - valorNota) < 0.01
-      ? pags.map((p) => ({ method: formaSpedy(p.forma), amount: r2(p.valor) }))
-      : [{ method: formaSpedy(pags[0]?.forma ?? v.pagamentos[0]?.forma ?? 'dinheiro'), amount: valorNota }]
+      ? pags.map((p) => pagamentoNota(p.forma, p.valor))
+      : [pagamentoNota(pags[0]?.forma ?? v.pagamentos[0]?.forma ?? 'dinheiro', valorNota)]
   }
   return {
     ...base,

@@ -30,7 +30,7 @@ describe('Nota da OS (só peças)', () => {
       itens: r.linhas.map((l) => ({ codigo: '', descricao: l.description, quantidade: l.quantity, valorUnitario: l.unit_price, unidade: 'UN', ncm: '87083090', cfop: null, csosn: null, origem: null })),
     }, { ncm: null, cfop: '5102', csosn: '102', origem: 0, pisCofinsCst: 49 });
     expect(c.total.invoiceAmount).toBe(90);
-    expect(c.payments).toEqual([{ method: 'creditCard', amount: 60 }, { method: 'pix', amount: 30 }]);
+    expect(c.payments).toEqual([{ method: 'creditCard', amount: 60, card: { isIntegratedPayment: false } }, { method: 'pix', amount: 30 }]);
   });
   it('arredondamento: as formas somam exatamente o valor das peças', () => {
     const r = pecasDaOs([
