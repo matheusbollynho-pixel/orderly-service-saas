@@ -923,7 +923,8 @@ Deno.serve(async (req) => {
         .eq('id', String(p.order_id)).eq('store_id', loja).maybeSingle()
       if (!os) return erro('OS não encontrada.')
       if (!['concluida', 'concluida_entregue'].includes(os.status)) return erro('Só dá para emitir nota de OS pronta ou entregue.')
-      if (await foiProFiado('os', os.id)) return erro('Esta OS foi para o fiado: a nota de serviço do fiado ainda não sai pelo sistema.')
+      // OS no fiado também emite: o ISS é devido na prestação do serviço (não no pagamento) e a NFS-e não leva forma de
+      // pagamento. A nota do fiado (NFC-e) só leva as peças, então não duplica a mão de obra.
       const sv = servicosDaOs(await separarDigitados(os.materials ?? [], (m) => m.descricao), os.payments ?? [])
       if (!sv.linhas.length) return erro('Esta OS não tem serviço (mão de obra) com valor: não sai NFS-e.')
 
