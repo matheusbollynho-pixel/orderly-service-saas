@@ -678,7 +678,8 @@ export function OrderDetails({
     if (!order.mechanic_id) { toast.error('Atribua um mecânico à OS antes de registrar como fiado.'); return; }
     if (!fiadoDueDate) { toast.error('Informe a data de vencimento'); return; }
     if (!order.client_phone) { toast.error('Telefone do cliente é obrigatório pra registrar fiado'); return; }
-    if ((order.client_cpf || '').replace(/\D/g, '').length !== 11) { toast.error('CPF do cliente é obrigatório pra registrar fiado'); return; }
+    // CPF (11) ou CNPJ (14): empresa também compra fiado
+    if (![11, 14].includes((order.client_cpf || '').replace(/\D/g, '').length)) { toast.error('CPF ou CNPJ do cliente é obrigatório pra registrar fiado'); return; }
     setFiadoLoading(true);
 
     const alertas: string[] = [];

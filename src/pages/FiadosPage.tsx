@@ -290,7 +290,7 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
     if (!newForm.client_name.trim()) { toast.error('Nome do cliente é obrigatório'); return; }
     if (!newForm.client_phone.trim()) { toast.error('Telefone do cliente é obrigatório'); return; }
     if (!telefoneBrValido(newForm.client_phone)) { toast.error('Telefone inválido: use DDD + número, ex.: (75) 99999-9999'); return; }
-    if (!newForm.client_cpf.trim()) { toast.error('CPF do cliente é obrigatório'); return; }
+    if (!newForm.client_cpf.trim()) { toast.error('CPF ou CNPJ do cliente é obrigatório'); return; }
     if (!newForm.due_date) { toast.error('Data de vencimento é obrigatória'); return; }
     if (!newForm.responsavel_staff_id) { toast.error('Escolha quem está lançando o fiado'); return; }
     if (newItemsTotal <= 0) { toast.error('Adicione pelo menos um item com valor'); return; }
@@ -480,8 +480,8 @@ export default function FiadosPage({ fiadoId, onVerTodos, abrirOS, abrirNota }: 
                         {fiado.client_phone && (
                           <span className="text-xs text-muted-foreground">{fiado.client_phone}</span>
                         )}
-                        {(fiado.client_cpf || '').replace(/\D/g, '').length === 11 && (
-                          <span className="text-xs text-muted-foreground">CPF: {fiado.client_cpf}</span>
+                        {[11, 14].includes((fiado.client_cpf || '').replace(/\D/g, '').length) && (
+                          <span className="text-xs text-muted-foreground">{(fiado.client_cpf || '').replace(/\D/g, '').length === 14 ? 'CNPJ' : 'CPF'}: {fiado.client_cpf}</span>
                         )}
                       </div>
                       <p className="mt-0.5 text-xs text-muted-foreground">
